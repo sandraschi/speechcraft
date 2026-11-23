@@ -17,7 +17,7 @@ Tell Cursor, Claude, Antigravity, or OpenCode: **Install this.**
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-craft.ps1
 ```
 
-Installs the Windows app, the CLI, and the MCP bundle.
+Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH). `-RegisterClients` also registers the MCP exe with the IDEs that are installed. `-Clients cursor,claude-desktop` limits that list. `-Mcpb` installs the Claude Desktop extension bundle.
 
 ---
 
@@ -50,7 +50,7 @@ cargo run -p speechcraft-mcp -- --list-devices
 
 ## FastMCP Tools (Port 14132)
 
-SpeechCraft exposes standard MCP 2024-11-05 JSON-RPC tools over stdio:
+SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio:
 
 - `speechcraft_status`: Get studio status, active wake word, sensitivity, and control port.
 - `speechcraft_list_audio_devices`: Enumerate physical input microphones and audio interfaces.

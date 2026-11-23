@@ -1,6 +1,6 @@
 //! SpeechCraft FastMCP Server & Control Protocol.
 //!
-//! Provides pure JSON-RPC (MCP 2024-11-05) over stdio and CLI control bus on Port 14132.
+//! Provides pure JSON-RPC (MCP 2026-07-28) over stdio and CLI control bus on Port 14132.
 //! Stdout is 100% pure JSON-RPC in MCP mode. All diagnostics go to stderr.
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
@@ -348,11 +348,11 @@ pub fn call_tool(
     }
 }
 
-/// Hand-rolled MCP 2024-11-05 line-delimited stdio framing loop.
+/// Hand-rolled MCP 2026-07-28 line-delimited stdio framing loop.
 /// Stdio invariant: stdout is 100% JSON-RPC. Diagnostics go to stderr.
 fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
     eprintln!(
-        "[speechcraft-mcp] Starting MCP server stdio loop (MCP 2024-11-05, Port {CONTROL_PORT})"
+        "[speechcraft-mcp] Starting MCP server stdio loop (MCP 2026-07-28, Port {CONTROL_PORT})"
     );
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -384,7 +384,7 @@ fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": {
-                        "protocolVersion": "2024-11-05",
+                        "protocolVersion": "2026-07-28",
                         "capabilities": {
                             "tools": { "listChanged": false }
                         },
