@@ -10,6 +10,7 @@
 
 pub mod capture;
 pub mod keyword;
+pub mod player;
 pub mod synth;
 pub mod voiceprint;
 

@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 use speechcraft_core::{Command, SpeechCraftEngine, VocalProsody, APP_VERSION, CONTROL_PORT};
 use std::io::{BufRead, Write};
 
+mod serve;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "speechcraft-mcp",
@@ -36,10 +38,55 @@ struct Args {
     /// Run as standard MCP stdio JSON-RPC server (default if no other flag is given)
     #[arg(long)]
     mcp: bool,
+
+    /// Serve the speak endpoints (/api/v1/speak, /tts, /stop, /voices, /health) on
+    /// 127.0.0.1:<control port> until stopped.
+    #[arg(long)]
+    serve: bool,
+
+    /// Speak this text now with Gemini 3.8 Flash TTS on this computer's speakers.
+    #[arg(long)]
+    say: Option<String>,
+
+    /// Gemini voice for --say (Orus, Charon, Kore...; see speechcraft_voices).
+    #[arg(long)]
+    voice: Option<String>,
+
+    /// Delivery for --say, e.g. "deep, slow, dignified bass voice". Not spoken.
+    #[arg(long)]
+    style: Option<String>,
+
+    /// Read a Gemini API key from stdin and keep it in Windows Credential Manager
+    /// (an empty line removes it).
+    #[arg(long)]
+    set_gemini_key: bool,
 }
 
 pub fn tools_list() -> Value {
     json!([
+        {
+            "name": "speechcraft_speak",
+            "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS. Returns when it has been spoken. Changes nothing but sound.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "What to say, read verbatim." },
+                    "voice": { "type": "string", "description": "Gemini voice name (Orus, Charon, Kore...). Default Kore." },
+                    "style": { "type": "string", "description": "How to say it, e.g. 'deep, slow, dignified bass voice'. Not spoken." }
+                },
+                "required": ["text"]
+            }
+        },
+        {
+            "name": "speechcraft_stop_speaking",
+            "description": "Stop what SpeechCraft is saying right now.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "speechcraft_voices",
+            "description": "The 30 Gemini voices with gender and character, and where the key would come from (never the key).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
         {
             "name": "speechcraft_status",
             "description": "Get SpeechCraft acoustic studio status, active wake word, sensitivity, and registered control port 14132",
@@ -178,6 +225,27 @@ pub fn call_tool(
     args: &Value,
 ) -> Value {
     match name {
+        "speechcraft_speak" => {
+            let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_owned);
+            let req = speechcraft_core::speak::SpeakRequest {
+                text: s("text").unwrap_or_default(),
+                voice: s("voice"),
+                style: s("style"),
+                model: s("model"),
+            };
+            speechcraft_core::speak::speaker()
+                .say(&req)
+                .unwrap_or_else(|e| json!({ "success": false, "error": e }))
+        }
+        "speechcraft_stop_speaking" => {
+            speechcraft_core::speak::speaker().stop();
+            json!({ "success": true, "stopped": true })
+        }
+        "speechcraft_voices" => {
+            let mut v = speechcraft_core::speak::voices_json();
+            v["success"] = json!(true);
+            v
+        }
         "speechcraft_status" => engine.dispatch(Command::Status, store),
         "speechcraft_list_audio_devices" => engine.dispatch(Command::ListAudioDevices, store),
         "speechcraft_configure_wake" => {
@@ -468,6 +536,39 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let store = DatabaseStore::open_in_memory()?;
     let mut engine = SpeechCraftEngine::new();
+
+    if args.set_gemini_key {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        speechcraft_core::speak::set_key(line.trim())?;
+        println!(
+            "{}",
+            json!({ "success": true, "key": speechcraft_core::speak::key_source() })
+        );
+        return Ok(());
+    }
+
+    if let Some(text) = args.say {
+        let req = speechcraft_core::speak::SpeakRequest {
+            text,
+            voice: args.voice,
+            style: args.style,
+            model: None,
+        };
+        let res = speechcraft_core::speak::speaker().say(&req);
+        let failed = res.is_err();
+        let v = res.unwrap_or_else(|e| json!({ "success": false, "error": e }));
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        if failed {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if args.serve {
+        serve::run(args.control)?;
+        return Ok(());
+    }
 
     if let Some(text) = args.synthesize {
         let synth_res = engine.dispatch(

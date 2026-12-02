@@ -61,6 +61,36 @@ SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio:
 - `speechcraft_verify_voiceprint`: Authenticate 16kHz audio against enrolled biometric voiceprints.
 - `speechcraft_list_voiceprints`: List registered voiceprints and 32-dim biometric embeddings.
 - `speechcraft_timeline_manage`: Manage spoken literature multitrack timeline paragraphs.
+- `speechcraft_speak`: Speak a text with Gemini 3.8 Flash TTS, a voice and a delivery style.
+- `speechcraft_stop_speaking`: Stop what is being spoken.
+- `speechcraft_voices`: The 30 Gemini voices with gender and character.
+
+## Real speech: Gemini 3.8 Flash TTS (added 2026-12-03)
+
+The built-in synthesizer makes tones, not words. Real speech comes from Google's
+`gemini-3.8-flash-tts`, which takes a voice and a free-text delivery style ("deep, slow and
+dignified bass voice of an elderly German cantor"). Audio plays through the default output
+device (CPAL) and can be stopped at any time.
+
+```powershell
+# Store a Google AI Studio key in Windows Credential Manager (read from stdin, never echoed)
+speechcraft-mcp --set-gemini-key
+# Say something
+speechcraft-mcp --say "Soli Deo Gloria" --voice Algenib --style "deep, slow and solemn"
+# Local voice service for other craft apps (OrganCraft uses it)
+speechcraft-mcp --serve
+```
+
+Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, then
+`GEMINI_API_KEY`. `--serve` listens on 127.0.0.1:14132:
+
+| Route | What it does |
+|---|---|
+| `GET /api/v1/health` | Up, model, where the key comes from (never the key) |
+| `GET /api/v1/voices` | The voices |
+| `POST /api/v1/speak` | `{text, voice?, style?, model?}`, answers when spoken; `?wait=false` answers at once |
+| `POST /api/v1/tts` | Same body, returns `audio/wav` without playing |
+| `POST /api/v1/stop` | Stop speaking |
 
 ## Status — does today / next week / non-goals
 
