@@ -544,15 +544,24 @@ struct LiveTryArgs {
     /// it (speaker mode) the microphone is gated while he speaks.
     #[arg(long)]
     headphones: bool,
+
+    /// No microphone and no speaker: only checks that the connection and
+    /// setup work (TLS, key, model), nothing is heard.
+    #[arg(long)]
+    no_audio: bool,
 }
 
 fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
-    use speechcraft_core::live::audio::CpalAudio;
+    use speechcraft_core::live::audio::{AudioIo, CpalAudio, NullAudio};
     use speechcraft_core::live::proto::AudioMode;
     use speechcraft_core::live::session::{manager, LiveStart};
     use std::time::{Duration, Instant};
 
-    let audio = CpalAudio::open()?;
+    let audio: Box<dyn AudioIo> = if a.no_audio {
+        Box::new(NullAudio)
+    } else {
+        Box::new(CpalAudio::open()?)
+    };
     let start = LiveStart {
         app: "live-try".into(),
         system_instruction: "Du bist ein freundlicher Gespraechspartner fuer einen kurzen \
@@ -571,7 +580,7 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
         endpoint: None,
     };
     let m = manager();
-    let id = m.start(start, Box::new(audio)).map_err(|e| e.to_string())?;
+    let id = m.start(start, audio).map_err(|e| e.to_string())?;
     eprintln!(
         "[live-try] session {id} for {} s ({} mode); speak now",
         a.seconds,

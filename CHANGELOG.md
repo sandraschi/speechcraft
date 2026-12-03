@@ -12,3 +12,5 @@
 - A live session drops microphone audio buffered while connecting or reconnecting, so stale
   audio (possibly the model's own voice from the speakers) is never sent.
 - `live/stop` returns within 1.5 s even when the session is in a reconnect.
+- `live-try --no-audio` (connection check without devices); opening the microphone gives up
+  after 8 s with an error instead of blocking forever.

@@ -12,6 +12,8 @@ use std::thread::{self, JoinHandle};
 
 /// Samples in one 100 ms microphone chunk at 16 kHz.
 pub const MIC_CHUNK: usize = 1600;
+/// How long to wait for the microphone to open.
+const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 /// Two seconds of 16 kHz capture.
 const RING_CAPACITY: usize = 32_000;
 /// Never hold more than two seconds of unsent microphone audio.
@@ -92,9 +94,18 @@ impl CpalAudio {
                 }
             })
             .map_err(|e| format!("microphone thread: {e}"))?;
+        // Opening a stuck input device can block inside the driver; do not
+        // hang the caller (an HTTP request) with it. On timeout `stop` is
+        // dropped, so the capture thread ends itself if the device ever answers.
         ready_rx
-            .recv()
-            .map_err(|_| "microphone thread ended".to_string())??;
+            .recv_timeout(MIC_OPEN_TIMEOUT)
+            .map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => format!(
+                    "microphone did not open within {} s (another app holding it?)",
+                    MIC_OPEN_TIMEOUT.as_secs()
+                ),
+                mpsc::RecvTimeoutError::Disconnected => "microphone thread ended".to_string(),
+            })??;
         let read_total = lock(&ring).total_written();
         Ok(Self {
             ring,

@@ -129,3 +129,7 @@ Manual check without any app: `speechcraft-mcp live-try --seconds 30` (add `--he
 wearing them). It talks German with a test persona, no tools, and prints the transcripts.
 In debug builds only, `SPEECHCRAFT_LIVE_ENDPOINT=ws://127.0.0.1:<port>` points sessions at a
 fake server and uses a device-free audio (tests); release builds ignore it.
+
+`live-try --no-audio` opens neither microphone nor speaker and only checks key, TLS and setup
+against the real service. A microphone that does not open within 8 s is reported as an error
+instead of hanging the caller.
