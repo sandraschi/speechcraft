@@ -30,6 +30,21 @@ pub trait AudioIo: Send {
     fn queued_ms(&self) -> u64;
 }
 
+/// Audio with no devices: silent microphone, playback discarded. For tests
+/// and debug builds that must never open real hardware.
+pub struct NullAudio;
+
+impl AudioIo for NullAudio {
+    fn mic_chunk(&mut self) -> Option<Vec<i16>> {
+        None
+    }
+    fn play(&mut self, _pcm24k: &[i16]) {}
+    fn flush(&mut self) {}
+    fn queued_ms(&self) -> u64 {
+        0
+    }
+}
+
 fn lock(ring: &Mutex<AudioRingBuffer>) -> MutexGuard<'_, AudioRingBuffer> {
     ring.lock().unwrap_or_else(|p| p.into_inner())
 }

@@ -6,6 +6,7 @@ use speechcraft_core::live::audio::AudioIo;
 use speechcraft_core::live::proto::{AudioMode, LiveTool};
 use speechcraft_core::live::relay::DENIED;
 use speechcraft_core::live::session::{LiveStart, LiveUpdate, Manager, StartError};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
@@ -28,11 +29,12 @@ fn fixture(name: &str) -> String {
 struct Rec {
     plays: usize,
     flushes: usize,
+    /// Microphone chunks waiting to be read; tests push into it.
+    mic: VecDeque<Vec<i16>>,
 }
 
-/// Yields three silent 100 ms chunks, then nothing; records play/flush.
+/// Microphone chunks come from `Rec::mic` (empty by default); records play/flush.
 struct NullAudio {
-    chunks: usize,
     rec: Arc<Mutex<Rec>>,
 }
 
@@ -41,7 +43,6 @@ impl NullAudio {
         let rec = Arc::new(Mutex::new(Rec::default()));
         (
             Box::new(NullAudio {
-                chunks: 3,
                 rec: Arc::clone(&rec),
             }),
             rec,
@@ -51,11 +52,7 @@ impl NullAudio {
 
 impl AudioIo for NullAudio {
     fn mic_chunk(&mut self) -> Option<Vec<i16>> {
-        if self.chunks == 0 {
-            return None;
-        }
-        self.chunks -= 1;
-        Some(vec![0; 1600])
+        self.rec.lock().expect("rec").mic.pop_front()
     }
     fn play(&mut self, _pcm24k: &[i16]) {
         self.rec.lock().expect("rec").plays += 1;
@@ -207,6 +204,10 @@ fn sends_setup_then_audio_and_logs_transcripts() {
     let (audio, rec) = NullAudio::boxed();
     m.start(req("organcraft", ep, 1, &["organ_console"]), audio)
         .expect("start");
+    // The worker drops stale mic audio first; its first state event marks
+    // that it is past that point, so this chunk is fresh.
+    assert!(wait_until(|| has_event(&m, "state", |_| true)));
+    rec.lock().expect("rec").mic.push_back(vec![0; 1600]);
     let setup = rx.recv_timeout(WAIT).expect("setup");
     assert_eq!(setup["setup"]["model"], "models/gemini-4-live");
     let audio_frame = rx.recv_timeout(WAIT).expect("audio frame");
@@ -401,5 +402,63 @@ fn second_start_is_busy_with_owner() {
     }
     assert_eq!(m.status()["app"], "organcraft");
     assert_eq!(m.status()["active"], true);
+    m.stop();
+}
+
+#[test]
+fn stale_mic_audio_is_dropped_after_connect_and_reconnect() {
+    use base64::Engine;
+    let b64 = |v: i16| {
+        base64::engine::general_purpose::STANDARD.encode(vec![v.to_le_bytes(); 1600].concat())
+    };
+    let (fresh1, fresh2) = (b64(2), b64(3));
+    let (tx, rx) = mpsc::channel::<String>();
+    let ep = fake_live(2, move |i, mut ws| {
+        if i == 1 {
+            // Slow setup: the client sits in reconnect while mic audio piles up.
+            thread::sleep(Duration::from_millis(400));
+        }
+        handshake(&mut ws);
+        let mut away = i != 0;
+        while let Some(v) = read_json(&mut ws) {
+            if let Some(d) = v["realtimeInput"]["audio"]["data"].as_str() {
+                let _ = tx.send(d.to_string());
+                if !away {
+                    // After the first frame: end the connection with goAway.
+                    away = true;
+                    send(&mut ws, &fixture("go_away"));
+                    let _ = ws
+                        .get_ref()
+                        .set_read_timeout(Some(Duration::from_millis(500)));
+                }
+            }
+        }
+        if i == 0 {
+            let _ = ws.close(None);
+            let _ = ws.flush();
+        }
+    });
+    let m = Manager::new();
+    let (audio, rec) = NullAudio::boxed();
+    // Audio that piled up before the session was ready (e.g. his own voice).
+    rec.lock().expect("rec").mic.push_back(vec![1; 1600]);
+    rec.lock().expect("rec").mic.push_back(vec![1; 1600]);
+    m.start(req("organcraft", ep, 1, &[]), audio)
+        .expect("start");
+    assert!(wait_until(|| has_event(&m, "state", |_| true)));
+    rec.lock().expect("rec").mic.push_back(vec![2; 1600]);
+    let first = rx.recv_timeout(WAIT).expect("first audio frame");
+    assert!(first == fresh1, "stale chunk was sent after connect");
+    // The goAway makes the worker reconnect; chunks queued meanwhile are stale.
+    assert!(wait_until(
+        || has_event(&m, "state", |d| d["state"] == "reconnecting")
+    ));
+    rec.lock().expect("rec").mic.push_back(vec![1; 1600]);
+    assert!(wait_until(
+        || has_event(&m, "session", |d| d["event"] == "resumed")
+    ));
+    rec.lock().expect("rec").mic.push_back(vec![3; 1600]);
+    let second = rx.recv_timeout(WAIT).expect("audio after reconnect");
+    assert!(second == fresh2, "stale chunk was sent after reconnect");
     m.stop();
 }

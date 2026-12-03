@@ -107,3 +107,25 @@ CI, ever.
 ## Lineage — the Storytold craft-app pattern
 
 Storytold ArtCraft ([storytold/artcraft](https://github.com/storytold/artcraft) — "the IDE for artists") was the starting point. The 16 craft apps in the Storytold stable each ship one binary that is both the human CLI and the agent MCP server (stdio), headless-first, with `run.json` + report artifacts. That modus operandi and harness is what this repo implements; the code here is independent, the pattern is shared.
+
+## Live voice sessions: Gemini Live (added 2026-12-03)
+
+Real-time, two-way voice with Gemini Live (model `gemini-4-live`, voice `Algenib`), for apps
+that want a talking persona (OrganCraft uses it for a Johann Sebastian Bach conversation).
+One session at a time; the Gemini key comes from the same place as speech (never logged or
+returned). Microphone 16 kHz in, speaker 24 kHz out, default devices. `--serve` adds:
+
+| Route | What it does |
+|---|---|
+| `POST /api/v1/live/start` | `LiveStart` JSON (app, system_instruction, tools, tool_port, allowed_tools, audio_mode ...). 200 `{success, session_id}`; 409 `{success, error, owner}` when a session runs; 400 bad body; 503 no key, no audio device or cannot connect |
+| `POST /api/v1/live/stop` | Always 200. Signals the session and waits at most 1.5 s for it to end; `stopped` says whether it already did (a session stuck in a reconnect ends by itself a moment later, see `status`) |
+| `POST /api/v1/live/update` | `{allowed_tools?, audio_mode?, note?}`; 409 when no session |
+| `POST /api/v1/live/talk` | `{"down": bool}` hold-to-talk (also interrupts the model) |
+| `POST /api/v1/live/gate` | `{"external_sound": bool}` the app's own sound is playing (speaker mode) |
+| `GET /api/v1/live/events?since=N` | `{events, next, status}` transcripts, state, tool and error events |
+| `GET /api/v1/live/status` | `{active, app, session_id, audio_mode, allowed_tools, seconds}` |
+
+Manual check without any app: `speechcraft-mcp live-try --seconds 30` (add `--headphones` when
+wearing them). It talks German with a test persona, no tools, and prints the transcripts.
+In debug builds only, `SPEECHCRAFT_LIVE_ENDPOINT=ws://127.0.0.1:<port>` points sessions at a
+fake server and uses a device-free audio (tests); release builds ignore it.

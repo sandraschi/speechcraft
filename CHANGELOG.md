@@ -1,0 +1,14 @@
+# Changelog
+
+## Unreleased
+
+### Added
+- Live voice sessions (Gemini Live): `/api/v1/live/{start,stop,update,talk,gate,events,status}`
+  on `speechcraft-mcp --serve`, `serve_on(port)` for tests, and the `speechcraft-mcp live-try`
+  smoke command.
+
+### Changed
+- The rustls `ring` crypto provider is installed explicitly before the first wss connect.
+- A live session drops microphone audio buffered while connecting or reconnecting, so stale
+  audio (possibly the model's own voice from the speakers) is never sent.
+- `live/stop` returns within 1.5 s even when the session is in a reconnect.

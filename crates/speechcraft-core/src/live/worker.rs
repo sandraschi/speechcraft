@@ -29,6 +29,18 @@ const RECONNECT_BACKOFF_MS: [u64; RECONNECT_ATTEMPTS] = [0, 500, 1500];
 /// Playback queue limit; beyond it the device is assumed stuck.
 const MAX_QUEUED_MS: u64 = 30_000;
 
+/// Install the rustls `ring` provider once, before the first wss connect.
+/// Without an explicit default, rustls panics when more than one provider
+/// is compiled into the process (or none is picked), and it only worked so
+/// far because ureq happens to enable ring.
+fn install_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // Err means another provider is already installed; that is fine.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 /// Replace every occurrence of the key so it never reaches a log or reply.
 pub(crate) fn redact(msg: &str, key: &str) -> String {
     if key.is_empty() {
@@ -71,6 +83,7 @@ impl Conn {
     }
 
     fn open_inner(url: &str, cfg: &LiveConfig, handle: Option<&str>) -> Result<Conn, String> {
+        install_crypto_provider();
         let req = url
             .into_client_request()
             .map_err(|e| format!("bad endpoint: {e}"))?;
@@ -221,6 +234,8 @@ pub(crate) struct Worker {
 
 /// Worker thread entry: run the session, then release devices and report.
 pub(crate) fn run(mut w: Worker) {
+    // The microphone has been buffering while we connected.
+    w.drop_buffered_mic();
     let reason = w.main_loop();
     let Worker {
         shared,
@@ -286,6 +301,13 @@ impl Worker {
             Some(c) => c.send(v),
             None => Err("not connected".into()),
         }
+    }
+
+    /// Discard microphone audio that piled up while we were not sending
+    /// (connecting, reconnecting): it is stale and may be the model's own
+    /// voice coming back from the speakers.
+    fn drop_buffered_mic(&mut self) {
+        while self.audio.mic_chunk().is_some() {}
     }
 
     /// Runs until the session ends; returns the end reason.
@@ -564,6 +586,7 @@ impl Worker {
             match Conn::open(&self.url, &self.cfg, self.resume.as_deref(), &self.key) {
                 Ok(c) => {
                     self.conn = Some(c);
+                    self.drop_buffered_mic();
                     let data = if self.resume.is_some() {
                         json!({"event": "resumed"})
                     } else {

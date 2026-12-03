@@ -2883,6 +2883,7 @@ dependencies = [
  "databasecraft-core",
  "databasecraft-store",
  "keyring",
+ "rustls",
  "serde",
  "serde_json",
  "speechcraft-dsp",
@@ -2916,6 +2917,7 @@ dependencies = [
  "speechcraft-dsp",
  "tiny_http",
  "tokio",
+ "tungstenite",
 ]
 
 [[package]]

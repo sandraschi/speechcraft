@@ -6,11 +6,27 @@
 //! - `POST /api/v1/speak`   `{text, voice?, style?, model?, wait?}` speaks on this computer
 //! - `POST /api/v1/tts`     same body, returns `audio/wav` without playing
 //! - `POST /api/v1/stop`    stops what is being said
+//!
+//! Live voice sessions (Gemini Live, one at a time; OrganCraft is the first client):
+//!
+//! - `POST /api/v1/live/start`   `LiveStart` JSON; 200 `{success, session_id}`, 409 `{success, error, owner}`
+//!   when a session runs, 400 bad body, 503 no key / cannot connect / no audio device
+//! - `POST /api/v1/live/stop`    always 200; signals the session and waits up to 1.5 s for it to end,
+//!   never longer (the worker may be in a reconnect; it ends by itself shortly after)
+//! - `POST /api/v1/live/update`  `LiveUpdate` JSON; 200, or 409 when there is no session
+//! - `POST /api/v1/live/talk`    `{"down": bool}` hold-to-talk
+//! - `POST /api/v1/live/gate`    `{"external_sound": bool}` the app's own sound is playing
+//! - `GET  /api/v1/live/events?since=N`  `{events, next, status}`
+//! - `GET  /api/v1/live/status`  the status object
 
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use speechcraft_core::live::audio::{AudioIo, CpalAudio};
+use speechcraft_core::live::session::{manager, LiveStart, LiveUpdate, StartError};
 use speechcraft_core::speak::{self, SpeakRequest};
 use speechcraft_core::APP_VERSION;
 use std::io::Read;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const MAX_BODY: u64 = 256 * 1024;
@@ -27,12 +43,150 @@ fn reply_json(req: Request, status: u16, v: &Value) {
     let _ = req.respond(r);
 }
 
-fn read_speak(req: &mut Request) -> Result<SpeakRequest, String> {
+fn read_body(req: &mut Request) -> Result<String, String> {
     let mut body = String::new();
     req.as_reader()
         .take(MAX_BODY)
         .read_to_string(&mut body)
         .map_err(|e| format!("could not read the request: {e}"))?;
+    Ok(body)
+}
+
+fn read_json<T: DeserializeOwned>(req: &mut Request) -> Result<T, String> {
+    let body = read_body(req)?;
+    serde_json::from_str(&body).map_err(|e| format!("bad request body: {e}"))
+}
+
+/// Debug builds only: `SPEECHCRAFT_LIVE_ENDPOINT` points sessions at a fake
+/// server; release builds never read it.
+#[cfg(debug_assertions)]
+fn debug_endpoint() -> Option<String> {
+    std::env::var("SPEECHCRAFT_LIVE_ENDPOINT")
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(not(debug_assertions))]
+fn debug_endpoint() -> Option<String> {
+    None
+}
+
+/// Real devices, or (with the debug endpoint override) a device-free audio so
+/// tests never open hardware.
+fn open_audio(start: &mut LiveStart) -> Result<Box<dyn AudioIo>, String> {
+    if let Some(ep) = debug_endpoint() {
+        start.endpoint = Some(ep);
+        return Ok(Box::new(speechcraft_core::live::audio::NullAudio));
+    }
+    let audio = CpalAudio::open()?;
+    Ok(Box::new(audio))
+}
+
+fn busy_reply(req: Request, owner: &str) {
+    reply_json(
+        req,
+        409,
+        &json!({
+            "success": false,
+            "error": format!("a live session is already running for {owner}"),
+            "owner": owner,
+        }),
+    );
+}
+
+fn live_start(mut req: Request) {
+    let mut start: LiveStart = match read_json(&mut req) {
+        Ok(s) => s,
+        Err(e) => return reply_json(req, 400, &json!({ "success": false, "error": e })),
+    };
+    let m = manager();
+    // Refuse before touching the microphone; the manager's own check below
+    // stays authoritative for races.
+    let status = m.status();
+    if status["active"] == true {
+        let owner = status["app"].as_str().unwrap_or("").to_owned();
+        return busy_reply(req, &owner);
+    }
+    let audio = match open_audio(&mut start) {
+        Ok(a) => a,
+        Err(e) => return reply_json(req, 503, &json!({ "success": false, "error": e })),
+    };
+    match m.start(start, audio) {
+        Ok(id) => reply_json(req, 200, &json!({ "success": true, "session_id": id })),
+        Err(StartError::Busy { owner }) => busy_reply(req, &owner),
+        Err(e @ (StartError::NoKey(_) | StartError::Connect(_))) => {
+            reply_json(
+                req,
+                503,
+                &json!({ "success": false, "error": e.to_string() }),
+            );
+        }
+    }
+}
+
+/// Signal the session to end and wait briefly for it to let go of the
+/// devices. A worker stuck in a reconnect can take longer than the HTTP
+/// caller should wait, so this never waits more than 1.5 s; the worker ends
+/// by itself and `status` shows `active: false` once it has.
+fn live_stop(req: Request) {
+    let m = manager();
+    m.request_stop();
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    while m.status()["active"] == true && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let stopped = m.status()["active"] != true;
+    reply_json(req, 200, &json!({ "success": true, "stopped": stopped }));
+}
+
+fn live_update(mut req: Request) {
+    let u: LiveUpdate = match read_json(&mut req) {
+        Ok(u) => u,
+        Err(e) => return reply_json(req, 400, &json!({ "success": false, "error": e })),
+    };
+    match manager().update(u) {
+        Ok(()) => reply_json(req, 200, &json!({ "success": true })),
+        Err(e) => reply_json(req, 409, &json!({ "success": false, "error": e })),
+    }
+}
+
+fn live_flag(mut req: Request, field: &str, apply: fn(bool)) {
+    let v: Value = match read_json(&mut req) {
+        Ok(v) => v,
+        Err(e) => return reply_json(req, 400, &json!({ "success": false, "error": e })),
+    };
+    match v[field].as_bool() {
+        Some(b) => {
+            apply(b);
+            reply_json(req, 200, &json!({ "success": true }));
+        }
+        None => reply_json(
+            req,
+            400,
+            &json!({ "success": false, "error": format!("body must be {{\"{field}\": true|false}}") }),
+        ),
+    }
+}
+
+fn live_events(req: Request) {
+    let since = req
+        .url()
+        .split_once('?')
+        .map(|(_, q)| q)
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("since=")))
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let m = manager();
+    let (events, next) = m.events(since);
+    reply_json(
+        req,
+        200,
+        &json!({ "events": events, "next": next, "status": m.status() }),
+    );
+}
+
+fn read_speak(req: &mut Request) -> Result<SpeakRequest, String> {
+    let body = read_body(req)?;
     serde_json::from_str(&body).map_err(|e| format!("body must be JSON {{\"text\": ...}}: {e}"))
 }
 
@@ -46,9 +200,23 @@ pub fn handle(mut req: Request) {
             &json!({
                 "ok": true, "name": "speechcraft", "version": APP_VERSION,
                 "model": speak::DEFAULT_MODEL, "key": speak::key_source(),
-                "endpoints": ["/api/v1/speak", "/api/v1/tts", "/api/v1/stop", "/api/v1/voices"],
+                "endpoints": [
+                    "/api/v1/speak", "/api/v1/tts", "/api/v1/stop", "/api/v1/voices",
+                    "/api/v1/live/start", "/api/v1/live/stop", "/api/v1/live/update",
+                    "/api/v1/live/talk", "/api/v1/live/gate", "/api/v1/live/events",
+                    "/api/v1/live/status",
+                ],
             }),
         ),
+        (Method::Post, "/api/v1/live/start") => live_start(req),
+        (Method::Post, "/api/v1/live/stop") => live_stop(req),
+        (Method::Post, "/api/v1/live/update") => live_update(req),
+        (Method::Post, "/api/v1/live/talk") => live_flag(req, "down", |b| manager().talk(b)),
+        (Method::Post, "/api/v1/live/gate") => {
+            live_flag(req, "external_sound", |b| manager().gate(b));
+        }
+        (Method::Get, "/api/v1/live/events") => live_events(req),
+        (Method::Get, "/api/v1/live/status") => reply_json(req, 200, &manager().status()),
         (Method::Get, "/api/v1/voices") => reply_json(req, 200, &speak::voices_json()),
         (Method::Post, "/api/v1/stop") => {
             speak::speaker().stop();
@@ -109,15 +277,34 @@ pub fn handle(mut req: Request) {
     }
 }
 
+/// Bind 127.0.0.1:`port` (0 picks a free port) and serve on a background
+/// thread, one thread per request. Returns the bound port.
+pub fn serve_on(port: u16) -> Result<u16, String> {
+    let server = Server::http(("127.0.0.1", port)).map_err(|e| format!("port {port}: {e}"))?;
+    let bound = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .ok_or_else(|| "listener has no IP address".to_string())?;
+    std::thread::Builder::new()
+        .name("speechcraft-http".into())
+        .spawn(move || {
+            for req in server.incoming_requests() {
+                std::thread::spawn(move || handle(req));
+            }
+        })
+        .map_err(|e| format!("http thread: {e}"))?;
+    Ok(bound)
+}
+
 /// Serve until the process ends. Binds 127.0.0.1 only.
 pub fn run(port: u16) -> Result<(), String> {
-    let server = Server::http(("127.0.0.1", port)).map_err(|e| format!("port {port}: {e}"))?;
+    let bound = serve_on(port)?;
     eprintln!(
-        "[speechcraft] speak endpoints on http://127.0.0.1:{port}/api/v1 (key: {})",
+        "[speechcraft] speak endpoints on http://127.0.0.1:{bound}/api/v1 (key: {})",
         speak::key_source()
     );
-    for req in server.incoming_requests() {
-        std::thread::spawn(move || handle(req));
+    loop {
+        std::thread::park();
     }
-    Ok(())
 }

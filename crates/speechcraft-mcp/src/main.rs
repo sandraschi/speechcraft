@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use speechcraft_core::{Command, SpeechCraftEngine, VocalProsody, APP_VERSION, CONTROL_PORT};
 use std::io::{BufRead, Write};
 
-mod serve;
+use speechcraft_mcp::serve;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -531,8 +531,82 @@ fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
     }
 }
 
+/// `speechcraft-mcp live-try`: a short manual Gemini Live conversation on this
+/// computer's default microphone and speaker. German test persona, no tools.
+#[derive(Parser, Debug)]
+#[command(name = "speechcraft-mcp live-try")]
+struct LiveTryArgs {
+    /// How long to run, in seconds.
+    #[arg(long, default_value_t = 30)]
+    seconds: u64,
+
+    /// Headphones: the microphone stays open while the model speaks. Without
+    /// it (speaker mode) the microphone is gated while he speaks.
+    #[arg(long)]
+    headphones: bool,
+}
+
+fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
+    use speechcraft_core::live::audio::CpalAudio;
+    use speechcraft_core::live::proto::AudioMode;
+    use speechcraft_core::live::session::{manager, LiveStart};
+    use std::time::{Duration, Instant};
+
+    let audio = CpalAudio::open()?;
+    let start = LiveStart {
+        app: "live-try".into(),
+        system_instruction: "Du bist ein freundlicher Gespraechspartner fuer einen kurzen \
+            Test. Sprich Deutsch, mit tiefer, ruhiger Stimme, in ein oder zwei kurzen Saetzen."
+            .into(),
+        voice: None,
+        model: None,
+        tools: Vec::new(),
+        tool_port: 0,
+        allowed_tools: Vec::new(),
+        audio_mode: if a.headphones {
+            AudioMode::Headphones
+        } else {
+            AudioMode::Speaker
+        },
+        endpoint: None,
+    };
+    let m = manager();
+    let id = m.start(start, Box::new(audio)).map_err(|e| e.to_string())?;
+    eprintln!(
+        "[live-try] session {id} for {} s ({} mode); speak now",
+        a.seconds,
+        if a.headphones {
+            "headphones"
+        } else {
+            "speaker"
+        }
+    );
+    let end = Instant::now() + Duration::from_secs(a.seconds);
+    let mut since = 0;
+    let show = |since: &mut u64| {
+        let (events, next) = m.events(*since);
+        *since = next;
+        for e in events {
+            if e.kind == "transcript" && e.data["final"] != true {
+                continue;
+            }
+            println!("[{}] {}", e.kind, e.data);
+        }
+    };
+    while Instant::now() < end && m.status()["active"] == true {
+        show(&mut since);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    m.stop();
+    show(&mut since);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("live-try") {
+        return live_try(&LiveTryArgs::parse_from(std::env::args().skip(1)));
+    }
     let args = Args::parse();
     let store = DatabaseStore::open_in_memory()?;
     let mut engine = SpeechCraftEngine::new();

@@ -214,14 +214,20 @@ impl Manager {
         }
     }
 
+    /// Ask the running session (if any) to end, without waiting. The worker
+    /// releases mic and speaker, then clears `active`; poll `status()` or
+    /// call `stop()` to wait. A worker in a reconnect notices at its next
+    /// attempt, so the end can lag by a few seconds.
+    pub fn request_stop(&self) {
+        let mut s = lock(&self.shared);
+        if s.active {
+            s.stop = true;
+        }
+    }
+
     /// End the running session (if any) and wait until mic and speaker are released.
     pub fn stop(&self) {
-        {
-            let mut s = lock(&self.shared);
-            if s.active {
-                s.stop = true;
-            }
-        }
+        self.request_stop();
         self.join_worker();
     }
 
