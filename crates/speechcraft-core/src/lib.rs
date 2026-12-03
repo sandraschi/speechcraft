@@ -15,6 +15,7 @@
 
 pub mod dispatch;
 pub mod i18n;
+pub mod live;
 pub mod models;
 pub mod speak;
 pub mod voice_bus;

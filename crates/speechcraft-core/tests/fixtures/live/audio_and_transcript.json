@@ -1,0 +1,18 @@
+{
+  "serverContent": {
+    "modelTurn": {
+      "parts": [
+        {
+          "inlineData": {
+            "mimeType": "audio/pcm;rate=24000",
+            "data": "AAA="
+          }
+        }
+      ],
+      "role": "model"
+    },
+    "outputTranscription": {
+      "text": "Der Orgelbau "
+    }
+  }
+}

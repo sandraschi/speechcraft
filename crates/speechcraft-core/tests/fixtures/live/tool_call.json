@@ -1,0 +1,11 @@
+{
+  "toolCall": {
+    "functionCalls": [
+      {
+        "name": "organ_console",
+        "args": {},
+        "id": "call_479184293083331438"
+      }
+    ]
+  }
+}
