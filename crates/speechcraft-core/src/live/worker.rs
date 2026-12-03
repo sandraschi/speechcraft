@@ -1,0 +1,596 @@
+//! The session worker: owns the Live WebSocket and the audio device, and
+//! runs the send/receive loop for one session.
+
+use super::audio::AudioIo;
+use super::gate::Gate;
+use super::proto::{
+    audio_message, parse_server, setup_message, text_message, tool_response_message, AudioMode,
+    LiveConfig, ServerEvent, ToolCall,
+};
+use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
+use super::session::{lock, Shared};
+use serde_json::{json, Value};
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Message, WebSocket};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Read timeout of the running socket: the loop's tick.
+const READ_TICK: Duration = Duration::from_millis(20);
+const RECONNECT_ATTEMPTS: usize = 3;
+const RECONNECT_BACKOFF_MS: [u64; RECONNECT_ATTEMPTS] = [0, 500, 1500];
+/// Playback queue limit; beyond it the device is assumed stuck.
+const MAX_QUEUED_MS: u64 = 30_000;
+
+/// Replace every occurrence of the key so it never reaches a log or reply.
+pub(crate) fn redact(msg: &str, key: &str) -> String {
+    if key.is_empty() {
+        msg.to_string()
+    } else {
+        msg.replace(key, "***")
+    }
+}
+
+pub(crate) enum Read {
+    Text(String),
+    Idle,
+    Lost(String),
+}
+
+/// One WebSocket connection to the Live endpoint, set up and ready.
+pub(crate) struct Conn {
+    ws: WebSocket<MaybeTlsStream<TcpStream>>,
+}
+
+/// The TCP socket under the WebSocket (plain or TLS).
+fn tcp_of(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> Option<&TcpStream> {
+    match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => Some(s),
+        MaybeTlsStream::Rustls(s) => Some(s.get_ref()),
+        _ => None,
+    }
+}
+
+impl Conn {
+    /// Connect, send `setup` (with the resumption handle, if any) and wait for
+    /// `setupComplete`. Errors never contain the key.
+    pub(crate) fn open(
+        url: &str,
+        cfg: &LiveConfig,
+        handle: Option<&str>,
+        key: &str,
+    ) -> Result<Conn, String> {
+        Self::open_inner(url, cfg, handle).map_err(|e| redact(&e, key))
+    }
+
+    fn open_inner(url: &str, cfg: &LiveConfig, handle: Option<&str>) -> Result<Conn, String> {
+        let req = url
+            .into_client_request()
+            .map_err(|e| format!("bad endpoint: {e}"))?;
+        let host = req
+            .uri()
+            .host()
+            .ok_or_else(|| "endpoint has no host".to_string())?
+            .to_string();
+        let port = req
+            .uri()
+            .port_u16()
+            .unwrap_or(if req.uri().scheme_str() == Some("wss") {
+                443
+            } else {
+                80
+            });
+        let addrs: Vec<SocketAddr> = (host.as_str(), port)
+            .to_socket_addrs()
+            .map_err(|e| format!("cannot resolve {host}: {e}"))?
+            .collect();
+        let mut last = format!("no address for {host}");
+        let mut tcp = None;
+        for a in addrs {
+            match TcpStream::connect_timeout(&a, CONNECT_TIMEOUT) {
+                Ok(s) => {
+                    tcp = Some(s);
+                    break;
+                }
+                Err(e) => last = format!("cannot reach {host}: {e}"),
+            }
+        }
+        let tcp = tcp.ok_or(last)?;
+        let setup_err = |e: std::io::Error| format!("socket setup failed: {e}");
+        tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+            .map_err(setup_err)?;
+        tcp.set_write_timeout(Some(HANDSHAKE_TIMEOUT))
+            .map_err(setup_err)?;
+        let _ = tcp.set_nodelay(true);
+        let (ws, _resp) =
+            tungstenite::client_tls(req, tcp).map_err(|e| format!("handshake failed: {e}"))?;
+        let mut conn = Conn { ws };
+        conn.send(&setup_message(cfg, handle))?;
+        let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        loop {
+            match conn.ws.read() {
+                Ok(Message::Text(t)) => {
+                    if parse_server(t.as_str()).contains(&ServerEvent::SetupComplete) {
+                        break;
+                    }
+                }
+                Ok(Message::Binary(b)) => {
+                    let text = String::from_utf8_lossy(&b);
+                    if parse_server(&text).contains(&ServerEvent::SetupComplete) {
+                        break;
+                    }
+                }
+                Ok(Message::Close(frame)) => {
+                    let why = frame
+                        .map(|f| format!(" ({} {})", u16::from(f.code), f.reason))
+                        .unwrap_or_default();
+                    return Err(format!("server closed the connection{why}"));
+                }
+                Ok(_) => {}
+                Err(e) => return Err(format!("no setup reply: {e}")),
+            }
+            if Instant::now() > deadline {
+                return Err("no setup reply in time".into());
+            }
+        }
+        tcp_of(&conn.ws)
+            .ok_or_else(|| "unexpected stream type".to_string())?
+            .set_read_timeout(Some(READ_TICK))
+            .map_err(setup_err)?;
+        Ok(conn)
+    }
+
+    fn send(&mut self, v: &Value) -> Result<(), String> {
+        self.ws
+            .send(Message::text(v.to_string()))
+            .map_err(|e| format!("send failed: {e}"))
+    }
+
+    fn read(&mut self) -> Read {
+        match self.ws.read() {
+            Ok(Message::Text(t)) => Read::Text(t.as_str().to_owned()),
+            Ok(Message::Binary(b)) => match String::from_utf8(b.to_vec()) {
+                Ok(s) => Read::Text(s),
+                Err(_) => Read::Idle,
+            },
+            Ok(Message::Close(_)) => Read::Lost("server closed the connection".into()),
+            Ok(_) => Read::Idle,
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                Read::Idle
+            }
+            Err(e) => Read::Lost(e.to_string()),
+        }
+    }
+
+    fn close(mut self) {
+        if let Some(tcp) = tcp_of(&self.ws) {
+            let _ = tcp.set_write_timeout(Some(Duration::from_secs(1)));
+        }
+        let _ = self.ws.close(None);
+        let _ = self.ws.flush();
+    }
+}
+
+pub(crate) struct WorkerInit {
+    pub(crate) shared: Arc<Mutex<Shared>>,
+    pub(crate) generation: u64,
+    pub(crate) url: String,
+    pub(crate) key: String,
+    pub(crate) cfg: LiveConfig,
+    pub(crate) tool_port: u16,
+    pub(crate) audio_mode: AudioMode,
+    pub(crate) audio: Box<dyn AudioIo>,
+    pub(crate) conn: Conn,
+}
+
+struct ToolDone {
+    call: ToolCall,
+    response: Value,
+    outcome: RelayOutcome,
+}
+
+pub(crate) struct Worker {
+    shared: Arc<Mutex<Shared>>,
+    generation: u64,
+    url: String,
+    key: String,
+    cfg: Arc<LiveConfig>,
+    tool_port: u16,
+    audio: Box<dyn AudioIo>,
+    conn: Option<Conn>,
+    gate: Gate,
+    resume: Option<String>,
+    clock: Instant,
+    pending_tools: usize,
+    model_turn: bool,
+    user_text: String,
+    model_text: String,
+    state: Option<(&'static str, Option<&'static str>)>,
+    tx: mpsc::Sender<ToolDone>,
+    rx: mpsc::Receiver<ToolDone>,
+}
+
+/// Worker thread entry: run the session, then release devices and report.
+pub(crate) fn run(mut w: Worker) {
+    let reason = w.main_loop();
+    let Worker {
+        shared,
+        generation,
+        audio,
+        conn,
+        ..
+    } = w;
+    drop(audio);
+    if let Some(c) = conn {
+        c.close();
+    }
+    let mut s = lock(&shared);
+    if s.generation == generation {
+        s.log
+            .push("session", json!({"event": "ended", "reason": reason}));
+        s.active = false;
+        s.app.clear();
+        s.session_id.clear();
+        s.started = None;
+        s.stop = false;
+    }
+}
+
+impl Worker {
+    pub(crate) fn new(init: WorkerInit) -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self {
+            shared: init.shared,
+            generation: init.generation,
+            url: init.url,
+            key: init.key,
+            cfg: Arc::new(init.cfg),
+            tool_port: init.tool_port,
+            audio: init.audio,
+            conn: Some(init.conn),
+            gate: Gate::new(init.audio_mode),
+            resume: None,
+            clock: Instant::now(),
+            pending_tools: 0,
+            model_turn: false,
+            user_text: String::new(),
+            model_text: String::new(),
+            state: None,
+            tx,
+            rx,
+        }
+    }
+
+    /// Session clock in ms; starts at 1 because the gate reads 0 as "no audio yet".
+    fn now(&self) -> u64 {
+        u64::try_from(self.clock.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1)
+    }
+
+    fn log(&self, kind: &'static str, data: Value) {
+        lock(&self.shared).log.push(kind, data);
+    }
+
+    fn send(&mut self, v: &Value) -> Result<(), String> {
+        match self.conn.as_mut() {
+            Some(c) => c.send(v),
+            None => Err("not connected".into()),
+        }
+    }
+
+    /// Runs until the session ends; returns the end reason.
+    fn main_loop(&mut self) -> &'static str {
+        loop {
+            // Controls from the HTTP side.
+            let notes = {
+                let mut s = lock(&self.shared);
+                if s.stop || s.generation != self.generation {
+                    return "stopped";
+                }
+                if let Some(mode) = s.audio_mode {
+                    self.gate.mode = mode;
+                }
+                self.gate.talk_down = s.talk_down;
+                self.gate.external_sound = s.external_sound;
+                if std::mem::take(&mut s.flush) {
+                    drop(s);
+                    self.flush_playback();
+                    s = lock(&self.shared);
+                }
+                std::mem::take(&mut s.notes)
+            };
+            // A failed send does not reconnect at once: frames the server
+            // sent before closing (resumption handle, goAway) are read first.
+            let mut send_err: Option<String> = None;
+            for note in notes {
+                if let Err(e) = self.send(&text_message(&note)) {
+                    send_err = Some(e);
+                }
+            }
+
+            // Microphone: drain all ready chunks; drop them while gated.
+            let t = self.now();
+            while let Some(chunk) = self.audio.mic_chunk() {
+                if send_err.is_none() && self.gate.should_send(t) {
+                    if let Err(e) = self.send(&audio_message(&chunk)) {
+                        send_err = Some(e);
+                    }
+                }
+            }
+
+            // Finished tool calls.
+            while let Ok(done) = self.rx.try_recv() {
+                self.pending_tools = self.pending_tools.saturating_sub(1);
+                if self.tool_done(done, &mut send_err) {
+                    return "app_gone";
+                }
+            }
+
+            // One server frame (or a 20 ms tick).
+            let mut lost: Option<String> = None;
+            match self.conn.as_mut().map(Conn::read) {
+                Some(Read::Text(text)) => {
+                    if self.handle_frame(&text) {
+                        lost = Some("server sent goAway".into());
+                    }
+                }
+                Some(Read::Idle) => lost = send_err,
+                Some(Read::Lost(e)) => lost = Some(e),
+                None => lost = Some("not connected".into()),
+            }
+
+            if let Some(why) = lost {
+                if let Err(reason) = self.reconnect(&why) {
+                    return reason;
+                }
+            }
+            self.update_state();
+        }
+    }
+
+    /// Log a finished tool call and answer the model. Returns true when the
+    /// app is gone and the session must end.
+    fn tool_done(&mut self, done: ToolDone, send_err: &mut Option<String>) -> bool {
+        let command = self
+            .cfg
+            .tools
+            .iter()
+            .find(|t| t.name == done.call.name)
+            .map(|t| t.command.clone())
+            .unwrap_or_default();
+        let outcome = match done.outcome {
+            RelayOutcome::Done => "done",
+            RelayOutcome::Denied => "denied",
+            RelayOutcome::Unknown => "unknown",
+            RelayOutcome::AppGone => "app_gone",
+        };
+        self.log(
+            "tool",
+            json!({"name": done.call.name, "command": command, "outcome": outcome}),
+        );
+        if done.outcome == RelayOutcome::AppGone {
+            let why = done.response["error"]
+                .as_str()
+                .unwrap_or("app not reachable");
+            self.log(
+                "error",
+                json!({"message": format!("{} is not reachable, ending the session: {why}", self.cfg.app)}),
+            );
+            return true;
+        }
+        let msg = tool_response_message(&done.call.id, &done.call.name, done.response);
+        if send_err.is_none() {
+            if let Err(e) = self.send(&msg) {
+                *send_err = Some(e);
+            }
+        }
+        false
+    }
+
+    /// Act on one server frame. Returns true on `goAway`.
+    fn handle_frame(&mut self, text: &str) -> bool {
+        let mut go_away = false;
+        for ev in parse_server(text) {
+            match ev {
+                ServerEvent::SetupComplete => {}
+                ServerEvent::Audio(pcm) => self.play(&pcm),
+                ServerEvent::InputTranscript(t) => {
+                    self.user_text.push_str(&t);
+                    self.log(
+                        "transcript",
+                        json!({"role": "user", "text": t, "final": false}),
+                    );
+                }
+                ServerEvent::OutputTranscript(t) => {
+                    self.model_text.push_str(&t);
+                    self.log(
+                        "transcript",
+                        json!({"role": "model", "text": t, "final": false}),
+                    );
+                }
+                ServerEvent::Interrupted => {
+                    self.flush_playback();
+                    self.finish_turn();
+                }
+                ServerEvent::TurnComplete => self.finish_turn(),
+                ServerEvent::ToolCalls(calls) => {
+                    for call in calls {
+                        self.spawn_relay(call);
+                    }
+                }
+                ServerEvent::Resumption(h) => self.resume = Some(h),
+                ServerEvent::GoAway => go_away = true,
+                ServerEvent::Other => {
+                    let has_tool_call = serde_json::from_str::<Value>(text)
+                        .map(|v| v.get("toolCall").is_some())
+                        .unwrap_or(false);
+                    if has_tool_call {
+                        self.log("error", json!({"message": "tool call without id or name"}));
+                    }
+                }
+            }
+        }
+        go_away
+    }
+
+    fn play(&mut self, pcm: &[i16]) {
+        self.model_turn = true;
+        self.audio.play(pcm);
+        let queued = self.audio.queued_ms();
+        if queued > MAX_QUEUED_MS {
+            self.flush_playback();
+            self.log(
+                "error",
+                json!({"message": "playback queue over 30 s, flushed (speaker stuck?)"}),
+            );
+        } else {
+            let end = self.now().saturating_add(queued);
+            self.gate.model_audio_ends_at(end);
+        }
+    }
+
+    /// Drop queued playback and reopen the speaking gate (keeps mode and flags).
+    fn flush_playback(&mut self) {
+        self.audio.flush();
+        let mut fresh = Gate::new(self.gate.mode);
+        fresh.external_sound = self.gate.external_sound;
+        fresh.talk_down = self.gate.talk_down;
+        self.gate = fresh;
+    }
+
+    /// Emit final transcripts for the turn that just ended.
+    fn finish_turn(&mut self) {
+        self.model_turn = false;
+        let user = std::mem::take(&mut self.user_text);
+        let model = std::mem::take(&mut self.model_text);
+        if !user.is_empty() {
+            self.log(
+                "transcript",
+                json!({"role": "user", "text": user, "final": true}),
+            );
+        }
+        if !model.is_empty() {
+            self.log(
+                "transcript",
+                json!({"role": "model", "text": model, "final": true}),
+            );
+        }
+    }
+
+    /// Answer a tool call on a helper thread with the allowed set as it is now.
+    fn spawn_relay(&mut self, call: ToolCall) {
+        let allowed = lock(&self.shared).allowed.clone();
+        let cfg = Arc::clone(&self.cfg);
+        let port = self.tool_port;
+        let tx = self.tx.clone();
+        let fallback = call.clone();
+        let spawned = thread::Builder::new()
+            .name("speechcraft-live-relay".into())
+            .spawn(move || {
+                let (response, outcome) =
+                    answer_tool_call(&call, &cfg.tools, &allowed, port, RELAY_TIMEOUT);
+                let _ = tx.send(ToolDone {
+                    call,
+                    response,
+                    outcome,
+                });
+            });
+        match spawned {
+            Ok(_) => self.pending_tools += 1,
+            Err(e) => {
+                // Answer anyway so the model is not left waiting.
+                let msg = tool_response_message(
+                    &fallback.id,
+                    &fallback.name,
+                    json!({"error": format!("relay thread: {e}")}),
+                );
+                let _ = self.send(&msg);
+                self.log("error", json!({"message": format!("relay thread: {e}")}));
+            }
+        }
+    }
+
+    fn set_state(&mut self, state: &'static str, reason: Option<&'static str>) {
+        if self.state == Some((state, reason)) {
+            return;
+        }
+        self.state = Some((state, reason));
+        let data = match reason {
+            Some(r) => json!({"state": state, "reason": r}),
+            None => json!({"state": state}),
+        };
+        self.log("state", data);
+    }
+
+    fn update_state(&mut self) {
+        let t = self.now();
+        if self.pending_tools > 0 {
+            self.set_state("thinking", None);
+        } else if self.model_turn || self.audio.queued_ms() > 0 {
+            self.set_state("speaking", None);
+        } else if let Some(r) = self.gate.reason(t) {
+            self.set_state("gated", Some(r));
+        } else {
+            self.set_state("listening", None);
+        }
+    }
+
+    /// Reconnect with the latest resumption handle, up to 3 attempts. Gate,
+    /// tools, allowed set and audio mode are untouched. Err carries the end reason.
+    fn reconnect(&mut self, why: &str) -> Result<(), &'static str> {
+        self.set_state("reconnecting", None);
+        if let Some(old) = self.conn.take() {
+            old.close();
+        }
+        let mut last = redact(why, &self.key);
+        for backoff in RECONNECT_BACKOFF_MS {
+            thread::sleep(Duration::from_millis(backoff));
+            {
+                let s = lock(&self.shared);
+                if s.stop || s.generation != self.generation {
+                    return Err("stopped");
+                }
+            }
+            match Conn::open(&self.url, &self.cfg, self.resume.as_deref(), &self.key) {
+                Ok(c) => {
+                    self.conn = Some(c);
+                    let data = if self.resume.is_some() {
+                        json!({"event": "resumed"})
+                    } else {
+                        json!({"event": "resumed", "reason": "no_handle"})
+                    };
+                    self.log("session", data);
+                    return Ok(());
+                }
+                Err(e) => last = e,
+            }
+        }
+        self.log(
+            "error",
+            json!({"message": format!("connection lost: {last}")}),
+        );
+        Err("connection_lost")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact;
+
+    #[test]
+    fn redact_hides_the_key() {
+        let msg = redact("GET /ws?key=SECRET123 failed: SECRET123", "SECRET123");
+        assert!(!msg.contains("SECRET123"), "{msg}");
+        assert_eq!(redact("plain", ""), "plain");
+    }
+}

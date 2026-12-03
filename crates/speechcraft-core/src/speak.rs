@@ -131,7 +131,7 @@ fn stored_key() -> Option<String> {
         .filter(|k| !k.trim().is_empty())
 }
 
-fn api_key() -> Result<String, String> {
+pub(crate) fn api_key() -> Result<String, String> {
     stored_key()
         .or_else(|| env_key("GOOGLE_API_KEY"))
         .or_else(|| env_key("GEMINI_API_KEY"))
