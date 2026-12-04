@@ -81,6 +81,12 @@ pub fn audio_message(pcm16: &[i16]) -> Value {
     })
 }
 
+/// Tells the server the microphone stream paused (the speaker-mode gate
+/// closed), so it ends the user's turn instead of waiting for more audio.
+pub fn audio_stream_end_message() -> Value {
+    json!({ "realtimeInput": { "audioStreamEnd": true } })
+}
+
 pub fn text_message(text: &str) -> Value {
     json!({ "realtimeInput": { "text": text } })
 }

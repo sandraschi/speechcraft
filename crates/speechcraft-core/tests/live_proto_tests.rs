@@ -187,3 +187,11 @@ fn unknown_json_is_other_and_garbage_is_empty() {
     ));
     assert!(parse_server("not json").is_empty());
 }
+
+#[test]
+fn audio_stream_end_shape() {
+    assert_eq!(
+        audio_stream_end_message(),
+        json!({"realtimeInput": {"audioStreamEnd": true}})
+    );
+}
