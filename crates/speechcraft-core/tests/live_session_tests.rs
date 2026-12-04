@@ -2,10 +2,11 @@
 //! 127.0.0.1) and a fake app control port. No audio devices, no real key.
 
 use serde_json::{json, Value};
+use speechcraft_core::live::audio::AudioFailure;
 use speechcraft_core::live::audio::AudioIo;
 use speechcraft_core::live::proto::{AudioMode, LiveTool};
 use speechcraft_core::live::relay::DENIED;
-use speechcraft_core::live::session::{LiveStart, LiveUpdate, Manager, StartError};
+use speechcraft_core::live::session::{LiveStart, LiveUpdate, Manager, OpenedAudio, StartError};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
@@ -165,7 +166,9 @@ fn req(app: &str, endpoint: String, port: u16, allowed: &[&str]) -> LiveStart {
         tool_port: port,
         allowed_tools: allowed.iter().map(|s| s.to_string()).collect(),
         audio_mode: AudioMode::Headphones,
+        input_device: None,
         endpoint: Some(endpoint),
+        lease: None,
     }
 }
 
@@ -460,5 +463,265 @@ fn stale_mic_audio_is_dropped_after_connect_and_reconnect() {
     rec.lock().expect("rec").mic.push_back(vec![3; 1600]);
     let second = rx.recv_timeout(WAIT).expect("audio after reconnect");
     assert!(second == fresh2, "stale chunk was sent after reconnect");
+    m.stop();
+}
+
+#[test]
+fn started_and_ended_events_carry_the_session_id() {
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        drain(&mut ws);
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    let id = m
+        .start(req("organcraft", ep, 1, &[]), audio)
+        .expect("start");
+    assert!(has_event(&m, "session", |d| d["event"] == "started"
+        && d["session_id"] == id.as_str()));
+    m.stop();
+    assert!(has_event(&m, "session", |d| d["event"] == "ended"
+        && d["session_id"] == id.as_str()));
+}
+
+#[test]
+fn a_new_reservation_hides_the_previous_sessions_events() {
+    let ep = fake_live(2, move |_, mut ws| {
+        handshake(&mut ws);
+        drain(&mut ws);
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    m.start(req("organcraft", ep.clone(), 1, &[]), audio)
+        .expect("start");
+    m.stop();
+    let (_, first_next) = m.events(0);
+    let r = m.reserve(req("organcraft", ep, 1, &[])).expect("reserve");
+    assert!(r.since >= first_next, "since must not go back");
+    assert!(
+        m.events(0).0.is_empty(),
+        "the old session's events must be gone"
+    );
+    assert_eq!(m.status()["active"], true);
+    assert_eq!(m.status()["connecting"], true);
+    let id = r.session_id.clone();
+    let since = r.since;
+    let (audio, _rec) = NullAudio::boxed();
+    m.launch(
+        r,
+        Ok(OpenedAudio {
+            io: audio,
+            input_device: Some("Mic X".into()),
+        }),
+    )
+    .expect("launch");
+    let (events, _) = m.events(since);
+    assert!(
+        events.iter().all(|e| e.seq > since),
+        "cursor from the reply skips nothing old"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.kind == "session" && e.data["event"] == "ended"),
+        "the second session must not see an end: {events:?}"
+    );
+    assert!(events.iter().any(|e| e.kind == "session"
+        && e.data["event"] == "started"
+        && e.data["session_id"] == id.as_str()
+        && e.data["input_device"] == "Mic X"));
+    assert_eq!(m.status()["input_device"], "Mic X");
+    assert_eq!(m.status()["connecting"], false);
+    m.stop();
+}
+
+#[test]
+fn audio_failure_logs_error_and_end_and_frees_the_slot() {
+    let m = Manager::new();
+    let r = m
+        .reserve(req("organcraft", "ws://127.0.0.1:1".into(), 1, &[]))
+        .expect("reserve");
+    let since = r.since;
+    let e = m
+        .launch(
+            r,
+            Err(AudioFailure {
+                reason: "mic",
+                message: "Mikrofon X \u{f6}ffnet nicht".into(),
+            }),
+        )
+        .expect_err("must fail");
+    assert!(matches!(e, StartError::Audio(_)), "{e:?}");
+    let (events, _) = m.events(since);
+    let err = events.iter().position(|e| e.kind == "error");
+    let ended = events
+        .iter()
+        .position(|e| e.kind == "session" && e.data["event"] == "ended");
+    let (Some(err), Some(ended)) = (err, ended) else {
+        panic!("missing error or ended: {events:?}");
+    };
+    assert!(err < ended);
+    assert_eq!(events[ended].data["reason"], "mic");
+    assert_eq!(m.status()["active"], false);
+}
+
+#[test]
+fn stop_while_connecting_ends_without_starting() {
+    let m = Manager::new();
+    let r = m
+        .reserve(req("organcraft", "ws://127.0.0.1:1".into(), 1, &[]))
+        .expect("reserve");
+    m.request_stop();
+    let (audio, _rec) = NullAudio::boxed();
+    let e = m
+        .launch(
+            r,
+            Ok(OpenedAudio {
+                io: audio,
+                input_device: None,
+            }),
+        )
+        .expect_err("stopped");
+    assert!(matches!(e, StartError::Stopped), "{e:?}");
+    assert!(has_event(&m, "session", |d| d["event"] == "ended"
+        && d["reason"] == "stopped"));
+    assert_eq!(m.status()["active"], false);
+}
+
+#[test]
+fn no_poll_within_the_lease_ends_the_session() {
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        drain(&mut ws);
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    let mut r = req("organcraft", ep, 1, &[]);
+    r.lease = Some(Duration::from_millis(300));
+    m.start(r, audio).expect("start");
+    assert!(wait_until(|| m.status()["active"] == false));
+    assert!(has_event(&m, "session", |d| d["event"] == "ended"
+        && d["reason"] == "app_gone"));
+    assert!(has_event(&m, "error", |_| true));
+}
+
+#[test]
+fn polling_keeps_the_lease_alive() {
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        drain(&mut ws);
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    let mut r = req("organcraft", ep, 1, &[]);
+    r.lease = Some(Duration::from_millis(300));
+    m.start(r, audio).expect("start");
+    let end = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < end {
+        m.touch();
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(m.status()["active"], true, "a polled session must live on");
+    m.stop();
+}
+
+#[test]
+fn speaker_mode_sends_audio_stream_end_when_the_gate_closes() {
+    let (tx, rx) = mpsc::channel::<Value>();
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        while let Some(v) = read_json(&mut ws) {
+            if v["realtimeInput"]["audioStreamEnd"] == true {
+                let _ = tx.send(v);
+            }
+        }
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    let mut r = req("organcraft", ep, 1, &[]);
+    r.audio_mode = AudioMode::Speaker;
+    m.start(r, audio).expect("start");
+    // Talk held while the organ sounds: the gate stays open.
+    m.talk(true);
+    m.gate(true);
+    assert!(wait_until(|| has_event(&m, "state", |_| true)));
+    thread::sleep(Duration::from_millis(100));
+    assert!(
+        rx.try_recv().is_err(),
+        "no stream end while the talk key is held"
+    );
+    // Releasing the key closes the gate (organ still sounding).
+    m.talk(false);
+    rx.recv_timeout(WAIT).expect("audioStreamEnd after release");
+    thread::sleep(Duration::from_millis(200));
+    assert!(rx.try_recv().is_err(), "audioStreamEnd is sent once");
+    m.stop();
+}
+
+#[test]
+fn headphones_mode_never_sends_audio_stream_end() {
+    let (tx, rx) = mpsc::channel::<Value>();
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        while let Some(v) = read_json(&mut ws) {
+            if v["realtimeInput"]["audioStreamEnd"] == true {
+                let _ = tx.send(v);
+            }
+        }
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    m.start(req("organcraft", ep, 1, &[]), audio)
+        .expect("start");
+    m.talk(true);
+    m.gate(true);
+    assert!(wait_until(|| has_event(&m, "state", |_| true)));
+    m.talk(false);
+    assert!(rx.recv_timeout(Duration::from_millis(400)).is_err());
+    m.stop();
+}
+
+#[test]
+fn talk_key_drops_the_rest_of_his_turn_until_it_ends() {
+    let (go_tx, go_rx) = mpsc::channel::<u8>();
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        send(&mut ws, &fixture("audio_and_transcript"));
+        if go_rx.recv_timeout(WAIT).is_err() {
+            return;
+        }
+        // His turn goes on after she pressed the talk key.
+        send(&mut ws, &fixture("audio_and_transcript"));
+        if go_rx.recv_timeout(WAIT).is_err() {
+            return;
+        }
+        send(&mut ws, &fixture("turn_complete"));
+        send(&mut ws, &fixture("audio_and_transcript"));
+        drain(&mut ws);
+    });
+    let m = Manager::new();
+    let (audio, rec) = NullAudio::boxed();
+    let mut r = req("organcraft", ep, 1, &[]);
+    r.audio_mode = AudioMode::Speaker;
+    m.start(r, audio).expect("start");
+    assert!(wait_until(|| rec.lock().expect("rec").plays >= 1));
+    m.talk(true);
+    assert!(wait_until(|| rec.lock().expect("rec").flushes >= 1));
+    let pieces = |m: &Manager| {
+        m.events(0)
+            .0
+            .iter()
+            .filter(|e| e.kind == "transcript" && e.data["final"] == false)
+            .count()
+    };
+    go_tx.send(1).expect("go");
+    assert!(wait_until(|| pieces(&m) >= 2));
+    assert_eq!(
+        rec.lock().expect("rec").plays,
+        1,
+        "his audio after the barge-in must not play"
+    );
+    go_tx.send(2).expect("go");
+    assert!(wait_until(|| rec.lock().expect("rec").plays >= 2));
     m.stop();
 }

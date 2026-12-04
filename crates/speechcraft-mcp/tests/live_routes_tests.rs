@@ -1,6 +1,8 @@
 //! HTTP route tests for /api/v1/live/*: the real server on an ephemeral port,
 //! a fake Gemini Live server (SPEECHCRAFT_LIVE_ENDPOINT, debug builds only,
 //! which also switches to a device-free audio). No real key, no devices.
+//! The endpoint override exists only in debug builds, so these tests too.
+#![cfg(debug_assertions)]
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -36,22 +38,54 @@ fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, Value)
     (status, v)
 }
 
-/// Fake Live server: one connection, answers setup, then reads until closed.
+/// Fake Live server: every connection answers setup, then reads until closed.
 fn fake_live() -> String {
     let l = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = l.local_addr().expect("addr").port();
     thread::spawn(move || {
-        let Ok((s, _)) = l.accept() else { return };
-        let Ok(mut ws) = tungstenite::accept(s) else {
-            return;
-        };
-        if ws.read().is_err() {
-            return;
+        while let Ok((s, _)) = l.accept() {
+            thread::spawn(move || {
+                let Ok(mut ws) = tungstenite::accept(s) else {
+                    return;
+                };
+                if ws.read().is_err() {
+                    return;
+                }
+                let _ = ws.send(Message::text(SETUP_COMPLETE.to_string()));
+                while ws.read().is_ok() {}
+            });
         }
-        let _ = ws.send(Message::text(SETUP_COMPLETE.to_string()));
-        while ws.read().is_ok() {}
     });
     format!("ws://127.0.0.1:{port}")
+}
+
+/// Poll events from `since` until a `session` event with `event` for
+/// `session_id` shows up; returns every event seen.
+fn wait_for_session_event(port: u16, since: u64, event: &str, session_id: &str) -> Vec<Value> {
+    let mut seen = Vec::new();
+    let mut cursor = since;
+    for _ in 0..200 {
+        let (code, v) = http(
+            port,
+            "GET",
+            &format!("/api/v1/live/events?since={cursor}"),
+            None,
+        );
+        assert_eq!(code, 200, "{v}");
+        cursor = v["next"].as_u64().unwrap_or(cursor);
+        if let Some(a) = v["events"].as_array() {
+            seen.extend(a.iter().cloned());
+        }
+        if seen.iter().any(|e| {
+            e["kind"] == "session"
+                && e["data"]["event"] == event
+                && e["data"]["session_id"] == session_id
+        }) {
+            return seen;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    panic!("no session {event} for {session_id}: {seen:?}");
 }
 
 fn start_body(app: &str) -> String {
@@ -94,19 +128,20 @@ fn live_session_through_the_routes() {
     let (code, v) = http(port, "POST", "/api/v1/live/start", Some("not json"));
     assert_eq!(code, 400, "{v}");
 
-    // Start.
+    // Start answers at once with 202, then the session comes up.
     let (code, v) = http(
         port,
         "POST",
         "/api/v1/live/start",
         Some(&start_body("organcraft")),
     );
-    assert_eq!(code, 200, "{v}");
+    assert_eq!(code, 202, "{v}");
     assert_eq!(v["success"], true);
-    assert!(
-        v["session_id"].as_str().is_some_and(|s| !s.is_empty()),
-        "{v}"
-    );
+    let id1 = v["session_id"].as_str().unwrap_or_default().to_owned();
+    assert!(!id1.is_empty(), "{v}");
+    let since1 = v["since"].as_u64().expect("since");
+    let seen = wait_for_session_event(port, since1, "started", &id1);
+    assert!(seen.iter().all(|e| e["seq"].as_u64().unwrap_or(0) > since1));
 
     // A second app is refused and the owner is named.
     let (code, v) = http(
@@ -120,15 +155,16 @@ fn live_session_through_the_routes() {
     assert_eq!(v["owner"], "organcraft");
 
     // Events.
-    let (code, v) = http(port, "GET", "/api/v1/live/events?since=0", None);
+    let (code, v) = http(
+        port,
+        "GET",
+        &format!("/api/v1/live/events?since={since1}"),
+        None,
+    );
     assert_eq!(code, 200, "{v}");
-    assert!(v["next"].as_u64().is_some_and(|n| n >= 1), "{v}");
-    let started = v["events"].as_array().is_some_and(|a| {
-        a.iter()
-            .any(|e| e["kind"] == "session" && e["data"]["event"] == "started")
-    });
-    assert!(started, "no session started event: {v}");
+    assert!(v["next"].as_u64().is_some_and(|n| n > since1), "{v}");
     assert_eq!(v["status"]["active"], true);
+    assert_eq!(v["status"]["session_id"], id1.as_str());
     let next = v["next"].as_u64().unwrap_or(0);
     let (_, later) = http(
         port,
@@ -169,6 +205,32 @@ fn live_session_through_the_routes() {
     let (_, st) = http(port, "GET", "/api/v1/live/status", None);
     assert_eq!(st["active"], false);
     // Stopping again is harmless.
+    let (code, _) = http(port, "POST", "/api/v1/live/stop", None);
+    assert_eq!(code, 200);
+    wait_for_session_event(port, since1, "ended", &id1);
+
+    // A second conversation in the same run is not ended by the first's events.
+    let (code, v) = http(
+        port,
+        "POST",
+        "/api/v1/live/start",
+        Some(&start_body("organcraft")),
+    );
+    assert_eq!(code, 202, "{v}");
+    let id2 = v["session_id"].as_str().unwrap_or_default().to_owned();
+    assert_ne!(id1, id2);
+    let since2 = v["since"].as_u64().expect("since");
+    assert!(since2 >= next, "the cursor never goes back");
+    let seen = wait_for_session_event(port, since2, "started", &id2);
+    assert!(
+        !seen
+            .iter()
+            .any(|e| e["kind"] == "session" && e["data"]["event"] == "ended"),
+        "the second session saw an end: {seen:?}"
+    );
+    let (_, st) = http(port, "GET", "/api/v1/live/status", None);
+    assert_eq!(st["active"], true);
+    assert_eq!(st["session_id"], id2.as_str());
     let (code, _) = http(port, "POST", "/api/v1/live/stop", None);
     assert_eq!(code, 200);
 }

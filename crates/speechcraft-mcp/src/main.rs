@@ -44,6 +44,11 @@ struct Args {
     #[arg(long)]
     serve: bool,
 
+    /// With --serve: microphone for live sessions (part of its name, case ignored),
+    /// used when neither the request nor SPEECHCRAFT_LIVE_MIC names one.
+    #[arg(long)]
+    live_mic: Option<String>,
+
     /// Speak this text now with Gemini 3.8 Flash TTS on this computer's speakers.
     #[arg(long)]
     say: Option<String>,
@@ -549,10 +554,16 @@ struct LiveTryArgs {
     /// setup work (TLS, key, model), nothing is heard.
     #[arg(long)]
     no_audio: bool,
+
+    /// Microphone (part of its name, case ignored); default SPEECHCRAFT_LIVE_MIC,
+    /// then the automatic choice (default input, then a "Broadcast" input).
+    #[arg(long)]
+    mic: Option<String>,
 }
 
 fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
     use speechcraft_core::live::audio::{AudioIo, CpalAudio, NullAudio};
+    use speechcraft_core::live::mic;
     use speechcraft_core::live::proto::AudioMode;
     use speechcraft_core::live::session::{manager, LiveStart};
     use std::time::{Duration, Instant};
@@ -560,7 +571,11 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
     let audio: Box<dyn AudioIo> = if a.no_audio {
         Box::new(NullAudio)
     } else {
-        Box::new(CpalAudio::open()?)
+        let env_mic = std::env::var(mic::MIC_ENV).ok();
+        let wanted = mic::wanted(a.mic.as_deref(), env_mic.as_deref(), None);
+        let audio = CpalAudio::open_with(wanted.as_deref()).map_err(|f| f.message)?;
+        eprintln!("[live-try] microphone: {}", audio.input_device());
+        Box::new(audio)
     };
     let start = LiveStart {
         app: "live-try".into(),
@@ -577,7 +592,9 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             AudioMode::Speaker
         },
+        input_device: None,
         endpoint: None,
+        lease: None,
     };
     let m = manager();
     let id = m.start(start, audio).map_err(|e| e.to_string())?;
@@ -649,6 +666,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.serve {
+        if let Some(name) = args.live_mic.as_deref() {
+            serve::set_live_mic(name);
+        }
         serve::run(args.control)?;
         return Ok(());
     }

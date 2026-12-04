@@ -1,8 +1,14 @@
 //! Live voice sessions: one at a time per `Manager`. A worker thread holds
 //! the Gemini Live WebSocket (see `worker`), the HTTP side drives it through
 //! the `Manager` methods and reads the event log.
+//!
+//! Starting has two steps so an HTTP caller never waits for devices or the
+//! network: `reserve` checks the slot and the key and returns at once with
+//! the session id and the event cursor; `launch` then opens the connection
+//! (audio is opened by the caller in between) and logs `session started`, or
+//! `error` and `session ended`. `start` does both in one call.
 
-use super::audio::AudioIo;
+use super::audio::{AudioFailure, AudioIo};
 use super::events::{EventLog, LiveEvent};
 use super::proto::{endpoint_url, AudioMode, LiveConfig, LiveTool};
 use super::worker::{self, Conn, Worker, WorkerInit};
@@ -11,7 +17,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_MODEL: &str = "gemini-4-live";
 pub const DEFAULT_VOICE: &str = "Algenib";
@@ -27,9 +33,16 @@ pub struct LiveStart {
     pub tool_port: u16,
     pub allowed_tools: Vec<String>,
     pub audio_mode: AudioMode,
+    /// Microphone to use (part of its name, case ignored); see `live::mic`.
+    #[serde(default)]
+    pub input_device: Option<String>,
     /// Overrides the Gemini endpoint (tests and debug only); no key is used then.
     #[serde(skip)]
     pub endpoint: Option<String>,
+    /// End the session (reason `app_gone`) when nobody polled events or status
+    /// for this long. `None`: no lease (live-try). Set by the HTTP side.
+    #[serde(skip)]
+    pub lease: Option<Duration>,
 }
 
 /// Mid-session change: new allowed set, audio mode, or a note for the model.
@@ -48,6 +61,27 @@ pub enum StartError {
     NoKey(String),
     #[error("could not connect to Gemini Live: {0}")]
     Connect(String),
+    #[error("{0}")]
+    Audio(String),
+    #[error("stopped while connecting")]
+    Stopped,
+}
+
+/// A reserved session slot, from `Manager::reserve`, waiting for `launch`.
+pub struct Reserved {
+    generation: u64,
+    /// The new session's id.
+    pub session_id: String,
+    /// Event cursor: every event of this session has a larger sequence number.
+    pub since: u64,
+    key: String,
+    req: LiveStart,
+}
+
+/// Audio for `Manager::launch`, with the microphone's name for status and events.
+pub struct OpenedAudio {
+    pub io: Box<dyn AudioIo>,
+    pub input_device: Option<String>,
 }
 
 /// State shared by the HTTP side and the worker.
@@ -67,6 +101,11 @@ pub(crate) struct Shared {
     pub(crate) stop: bool,
     pub(crate) flush: bool,
     pub(crate) notes: Vec<String>,
+    /// Reserved, but audio or the connection is not up yet.
+    pub(crate) connecting: bool,
+    pub(crate) input_device: Option<String>,
+    pub(crate) lease: Option<Duration>,
+    pub(crate) last_poll: Option<Instant>,
 }
 
 pub(crate) fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -75,9 +114,9 @@ pub(crate) fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
 
 fn no_key_message(e: &str) -> String {
     if e.contains("--set-gemini-key") {
-        e.to_string()
+        format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}")
     } else {
-        format!("{e}; run `speechcraft-mcp --set-gemini-key` (Credential Manager) or set GOOGLE_API_KEY")
+        format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}. Setzen mit `speechcraft-mcp --set-gemini-key` (Credential Manager) oder GOOGLE_API_KEY")
     }
 }
 
@@ -108,51 +147,118 @@ impl Manager {
         }
     }
 
-    /// Start a session. The key comes from `speak::api_key()`; with
-    /// `req.endpoint` set no key is needed.
+    /// Start a session and wait for the connection: `reserve` plus `launch`.
+    /// The key comes from `speak::api_key()`; with `req.endpoint` set no key
+    /// is needed.
     pub fn start(&self, req: LiveStart, audio: Box<dyn AudioIo>) -> Result<String, StartError> {
-        let key = if req.endpoint.is_some() {
-            Ok(String::new())
-        } else {
-            crate::speak::api_key()
-        };
-        self.start_with_key(req, audio, key)
+        let r = self.reserve(req)?;
+        self.launch(
+            r,
+            Ok(OpenedAudio {
+                io: audio,
+                input_device: None,
+            }),
+        )
     }
 
+    #[cfg(test)]
     pub(crate) fn start_with_key(
         &self,
         req: LiveStart,
         audio: Box<dyn AudioIo>,
         key: Result<String, String>,
     ) -> Result<String, StartError> {
-        // Reserve the slot first so a concurrent start is refused while we connect.
-        let (generation, session_id, key) = {
-            let mut s = lock(&self.shared);
-            if s.active {
-                return Err(StartError::Busy {
-                    owner: s.app.clone(),
-                });
-            }
-            let key = key.map_err(|e| StartError::NoKey(no_key_message(&e)))?;
-            s.generation += 1;
-            let generation = s.generation;
-            let session_id = new_session_id(generation);
-            s.active = true;
-            s.app = req.app.clone();
-            s.session_id = session_id.clone();
-            s.started = Some(Instant::now());
-            s.audio_mode = Some(req.audio_mode);
-            s.allowed = req.allowed_tools.iter().cloned().collect();
-            s.talk_down = false;
-            s.external_sound = false;
-            s.stop = false;
-            s.flush = false;
-            s.notes.clear();
-            (generation, session_id, key)
+        let r = self.reserve_with_key(req, key)?;
+        self.launch(
+            r,
+            Ok(OpenedAudio {
+                io: audio,
+                input_device: None,
+            }),
+        )
+    }
+
+    /// Check the slot and the key and reserve the slot; returns at once. The
+    /// previous session's events are dropped (the sequence keeps counting).
+    pub fn reserve(&self, req: LiveStart) -> Result<Reserved, StartError> {
+        let key = if req.endpoint.is_some() {
+            Ok(String::new())
+        } else {
+            crate::speak::api_key()
         };
+        self.reserve_with_key(req, key)
+    }
+
+    pub(crate) fn reserve_with_key(
+        &self,
+        req: LiveStart,
+        key: Result<String, String>,
+    ) -> Result<Reserved, StartError> {
+        let mut s = lock(&self.shared);
+        if s.active {
+            return Err(StartError::Busy {
+                owner: s.app.clone(),
+            });
+        }
+        let key = key.map_err(|e| StartError::NoKey(no_key_message(&e)))?;
+        s.generation += 1;
+        let generation = s.generation;
+        let session_id = new_session_id(generation);
+        s.active = true;
+        s.connecting = true;
+        s.app = req.app.clone();
+        s.session_id = session_id.clone();
+        s.started = Some(Instant::now());
+        s.audio_mode = Some(req.audio_mode);
+        s.allowed = req.allowed_tools.iter().cloned().collect();
+        s.talk_down = false;
+        s.external_sound = false;
+        s.stop = false;
+        s.flush = false;
+        s.notes.clear();
+        s.input_device = None;
+        s.lease = req.lease;
+        s.last_poll = Some(Instant::now());
+        s.log.clear();
+        let since = s.log.last_seq();
+        Ok(Reserved {
+            generation,
+            session_id,
+            since,
+            key,
+            req,
+        })
+    }
+
+    /// Connect a reserved session and run it on its worker thread. Blocks for
+    /// the connect. Logs `session started`, or `error` and `session ended`
+    /// (reason `mic`, `speaker`, `connect` or `stopped`) and frees the slot.
+    pub fn launch(
+        &self,
+        r: Reserved,
+        audio: Result<OpenedAudio, AudioFailure>,
+    ) -> Result<String, StartError> {
         // A previous worker has already released the slot; reap it.
         self.join_worker();
-
+        let Reserved {
+            generation,
+            session_id,
+            key,
+            req,
+            ..
+        } = r;
+        let audio = match audio {
+            Ok(a) => a,
+            Err(f) => {
+                self.fail(generation, f.reason, Some(&f.message));
+                return Err(StartError::Audio(f.message));
+            }
+        };
+        if self.stop_requested(generation) {
+            drop(audio);
+            self.fail(generation, "stopped", None);
+            return Err(StartError::Stopped);
+        }
         let cfg = LiveConfig {
             app: req.app.clone(),
             model: req.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into()),
@@ -164,22 +270,36 @@ impl Manager {
         let conn = match Conn::open(&url, &cfg, None, &key) {
             Ok(c) => c,
             Err(e) => {
-                self.release(generation);
+                drop(audio);
+                let msg = format!("Keine Verbindung zu Gemini Live: {e}");
+                self.fail(generation, "connect", Some(&msg));
                 return Err(StartError::Connect(e));
             }
         };
-        lock(&self.shared)
-            .log
-            .push("session", json!({"event": "started"}));
+        {
+            let mut s = lock(&self.shared);
+            s.connecting = false;
+            s.input_device.clone_from(&audio.input_device);
+            s.last_poll = Some(Instant::now());
+            s.log.push(
+                "session",
+                json!({
+                    "event": "started",
+                    "session_id": session_id,
+                    "input_device": audio.input_device,
+                }),
+            );
+        }
         let w = Worker::new(WorkerInit {
             shared: Arc::clone(&self.shared),
             generation,
+            session_id: session_id.clone(),
             url,
             key,
             cfg,
             tool_port: req.tool_port,
             audio_mode: req.audio_mode,
-            audio,
+            audio: audio.io,
             conn,
         });
         match std::thread::Builder::new()
@@ -191,20 +311,39 @@ impl Manager {
                 Ok(session_id)
             }
             Err(e) => {
-                self.release(generation);
-                Err(StartError::Connect(format!("session thread: {e}")))
+                let msg = format!("Sitzungs-Thread: {e}");
+                self.fail(generation, "connect", Some(&msg));
+                Err(StartError::Connect(msg))
             }
         }
     }
 
-    fn release(&self, generation: u64) {
+    fn stop_requested(&self, generation: u64) -> bool {
+        let s = lock(&self.shared);
+        s.stop || s.generation != generation
+    }
+
+    /// End a session that never got going: log the error (if any) and
+    /// `ended`, and free the slot.
+    fn fail(&self, generation: u64, reason: &str, message: Option<&str>) {
         let mut s = lock(&self.shared);
-        if s.generation == generation {
-            s.active = false;
-            s.app.clear();
-            s.session_id.clear();
-            s.started = None;
+        if s.generation != generation {
+            return;
         }
+        if let Some(m) = message {
+            s.log.push("error", json!({ "message": m }));
+        }
+        let id = std::mem::take(&mut s.session_id);
+        s.log.push(
+            "session",
+            json!({"event": "ended", "reason": reason, "session_id": id}),
+        );
+        s.active = false;
+        s.connecting = false;
+        s.app.clear();
+        s.started = None;
+        s.stop = false;
+        s.input_device = None;
     }
 
     fn join_worker(&self) {
@@ -266,12 +405,22 @@ impl Manager {
         lock(&self.shared).log.since(since)
     }
 
+    /// The app is still there: renews the session's lease. The HTTP routes
+    /// call it on every events and status request.
+    pub fn touch(&self) {
+        let mut s = lock(&self.shared);
+        if s.active {
+            s.last_poll = Some(Instant::now());
+        }
+    }
+
     pub fn status(&self) -> Value {
         let s = lock(&self.shared);
         if !s.active {
             return json!({
                 "active": false, "app": null, "session_id": null,
-                "audio_mode": null, "allowed_tools": [], "seconds": 0
+                "audio_mode": null, "allowed_tools": [], "seconds": 0,
+                "connecting": false, "input_device": null
             });
         }
         let mut allowed: Vec<&String> = s.allowed.iter().collect();
@@ -283,6 +432,8 @@ impl Manager {
             "audio_mode": s.audio_mode,
             "allowed_tools": allowed,
             "seconds": s.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
+            "connecting": s.connecting,
+            "input_device": s.input_device,
         })
     }
 }
@@ -321,7 +472,9 @@ mod tests {
             tool_port: 1,
             allowed_tools: Vec::new(),
             audio_mode: AudioMode::Speaker,
+            input_device: None,
             endpoint: None,
+            lease: None,
         };
         let m = Manager::new();
         let r = m.start_with_key(req, Box::new(Silent), Err("no key".into()));

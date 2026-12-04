@@ -4,8 +4,8 @@
 use super::audio::AudioIo;
 use super::gate::Gate;
 use super::proto::{
-    audio_message, parse_server, setup_message, text_message, tool_response_message, AudioMode,
-    LiveConfig, ServerEvent, ToolCall,
+    audio_message, audio_stream_end_message, parse_server, setup_message, text_message,
+    tool_response_message, AudioMode, LiveConfig, ServerEvent, ToolCall,
 };
 use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
 use super::session::{lock, Shared};
@@ -196,6 +196,7 @@ impl Conn {
 pub(crate) struct WorkerInit {
     pub(crate) shared: Arc<Mutex<Shared>>,
     pub(crate) generation: u64,
+    pub(crate) session_id: String,
     pub(crate) url: String,
     pub(crate) key: String,
     pub(crate) cfg: LiveConfig,
@@ -214,6 +215,7 @@ struct ToolDone {
 pub(crate) struct Worker {
     shared: Arc<Mutex<Shared>>,
     generation: u64,
+    session_id: String,
     url: String,
     key: String,
     cfg: Arc<LiveConfig>,
@@ -228,6 +230,12 @@ pub(crate) struct Worker {
     user_text: String,
     model_text: String,
     state: Option<(&'static str, Option<&'static str>)>,
+    /// The gate was open at the last check (speaker mode sends
+    /// `audioStreamEnd` when it closes).
+    gate_open: Option<bool>,
+    /// The talk key cut into his turn: drop his remaining audio of that turn
+    /// until the server says `interrupted` or `turnComplete`.
+    barge_in: bool,
     tx: mpsc::Sender<ToolDone>,
     rx: mpsc::Receiver<ToolDone>,
 }
@@ -240,6 +248,7 @@ pub(crate) fn run(mut w: Worker) {
     let Worker {
         shared,
         generation,
+        session_id,
         audio,
         conn,
         ..
@@ -250,13 +259,17 @@ pub(crate) fn run(mut w: Worker) {
     }
     let mut s = lock(&shared);
     if s.generation == generation {
-        s.log
-            .push("session", json!({"event": "ended", "reason": reason}));
+        s.log.push(
+            "session",
+            json!({"event": "ended", "reason": reason, "session_id": session_id}),
+        );
         s.active = false;
+        s.connecting = false;
         s.app.clear();
         s.session_id.clear();
         s.started = None;
         s.stop = false;
+        s.input_device = None;
     }
 }
 
@@ -266,6 +279,7 @@ impl Worker {
         Self {
             shared: init.shared,
             generation: init.generation,
+            session_id: init.session_id,
             url: init.url,
             key: init.key,
             cfg: Arc::new(init.cfg),
@@ -280,6 +294,8 @@ impl Worker {
             user_text: String::new(),
             model_text: String::new(),
             state: None,
+            gate_open: None,
+            barge_in: false,
             tx,
             rx,
         }
@@ -319,6 +335,17 @@ impl Worker {
                 if s.stop || s.generation != self.generation {
                     return "stopped";
                 }
+                if let (Some(lease), Some(last)) = (s.lease, s.last_poll) {
+                    if last.elapsed() > lease {
+                        let msg = format!(
+                            "{} hat sich {} s nicht gemeldet; Gespr\u{e4}ch beendet, Mikrofon und Lautsprecher freigegeben",
+                            s.app,
+                            lease.as_secs()
+                        );
+                        s.log.push("error", json!({ "message": msg }));
+                        return "app_gone";
+                    }
+                }
                 if let Some(mode) = s.audio_mode {
                     self.gate.mode = mode;
                 }
@@ -326,6 +353,10 @@ impl Worker {
                 self.gate.external_sound = s.external_sound;
                 if std::mem::take(&mut s.flush) {
                     drop(s);
+                    // Cutting into his turn: the rest of it must not play on.
+                    if self.model_turn {
+                        self.barge_in = true;
+                    }
                     self.flush_playback();
                     s = lock(&self.shared);
                 }
@@ -340,8 +371,22 @@ impl Worker {
                 }
             }
 
-            // Microphone: drain all ready chunks; drop them while gated.
+            // Speaker mode: when the gate closes, tell the server her audio
+            // stopped, so it ends her turn instead of waiting for more.
             let t = self.now();
+            let open = self.gate.should_send(t);
+            if self.gate_open == Some(true)
+                && !open
+                && self.gate.mode == AudioMode::Speaker
+                && send_err.is_none()
+            {
+                if let Err(e) = self.send(&audio_stream_end_message()) {
+                    send_err = Some(e);
+                }
+            }
+            self.gate_open = Some(open);
+
+            // Microphone: drain all ready chunks; drop them while gated.
             while let Some(chunk) = self.audio.mic_chunk() {
                 if send_err.is_none() && self.gate.should_send(t) {
                     if let Err(e) = self.send(&audio_message(&chunk)) {
@@ -425,7 +470,11 @@ impl Worker {
         for ev in parse_server(text) {
             match ev {
                 ServerEvent::SetupComplete => {}
-                ServerEvent::Audio(pcm) => self.play(&pcm),
+                ServerEvent::Audio(pcm) => {
+                    if !self.barge_in {
+                        self.play(&pcm);
+                    }
+                }
                 ServerEvent::InputTranscript(t) => {
                     self.user_text.push_str(&t);
                     self.log(
@@ -441,10 +490,14 @@ impl Worker {
                     );
                 }
                 ServerEvent::Interrupted => {
+                    self.barge_in = false;
                     self.flush_playback();
                     self.finish_turn();
                 }
-                ServerEvent::TurnComplete => self.finish_turn(),
+                ServerEvent::TurnComplete => {
+                    self.barge_in = false;
+                    self.finish_turn();
+                }
                 ServerEvent::ToolCalls(calls) => {
                     for call in calls {
                         self.spawn_relay(call);
@@ -588,9 +641,9 @@ impl Worker {
                     self.conn = Some(c);
                     self.drop_buffered_mic();
                     let data = if self.resume.is_some() {
-                        json!({"event": "resumed"})
+                        json!({"event": "resumed", "session_id": self.session_id})
                     } else {
-                        json!({"event": "resumed", "reason": "no_handle"})
+                        json!({"event": "resumed", "reason": "no_handle", "session_id": self.session_id})
                     };
                     self.log("session", data);
                     return Ok(());

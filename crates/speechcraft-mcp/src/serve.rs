@@ -9,8 +9,12 @@
 //!
 //! Live voice sessions (Gemini Live, one at a time; OrganCraft is the first client):
 //!
-//! - `POST /api/v1/live/start`   `LiveStart` JSON; 200 `{success, session_id}`, 409 `{success, error, owner}`
-//!   when a session runs, 400 bad body, 503 no key / cannot connect / no audio device
+//! - `POST /api/v1/live/start`   `LiveStart` JSON; answers at once with 202 `{success, session_id, since}`
+//!   and then opens audio and connects; the events from `since` on show `session started` or
+//!   `error` + `session ended`. 409 `{success, error, owner}` when a session runs, 400 bad body,
+//!   503 no key. Microphone: `input_device` in the body, else env `SPEECHCRAFT_LIVE_MIC`, else
+//!   `--live-mic`, else automatic (see `live::mic`). A session ends (`app_gone`) when neither
+//!   events nor status were polled for 15 s.
 //! - `POST /api/v1/live/stop`    always 200; signals the session and waits up to 1.5 s for it to end,
 //!   never longer (the worker may be in a reconnect; it ends by itself shortly after)
 //! - `POST /api/v1/live/update`  `LiveUpdate` JSON; 200, or 409 when there is no session
@@ -21,11 +25,13 @@
 
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use speechcraft_core::live::audio::{AudioIo, CpalAudio};
-use speechcraft_core::live::session::{manager, LiveStart, LiveUpdate, StartError};
+use speechcraft_core::live::audio::{AudioFailure, CpalAudio, NullAudio};
+use speechcraft_core::live::mic;
+use speechcraft_core::live::session::{manager, LiveStart, LiveUpdate, OpenedAudio, StartError};
 use speechcraft_core::speak::{self, SpeakRequest};
 use speechcraft_core::APP_VERSION;
 use std::io::Read;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
@@ -71,15 +77,46 @@ fn debug_endpoint() -> Option<String> {
     None
 }
 
+/// How long a session may go without a poll of events or status.
+const LEASE: Duration = Duration::from_secs(15);
+
+/// The lease; debug builds read `SPEECHCRAFT_LIVE_LEASE_MS` (tests).
+#[cfg(debug_assertions)]
+fn lease() -> Duration {
+    std::env::var("SPEECHCRAFT_LIVE_LEASE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(LEASE, Duration::from_millis)
+}
+
+#[cfg(not(debug_assertions))]
+fn lease() -> Duration {
+    LEASE
+}
+
+static LIVE_MIC: OnceLock<String> = OnceLock::new();
+
+/// The `--live-mic` serve flag: the microphone to use when neither the
+/// request nor `SPEECHCRAFT_LIVE_MIC` names one.
+pub fn set_live_mic(name: &str) {
+    let _ = LIVE_MIC.set(name.to_owned());
+}
+
 /// Real devices, or (with the debug endpoint override) a device-free audio so
 /// tests never open hardware.
-fn open_audio(start: &mut LiveStart) -> Result<Box<dyn AudioIo>, String> {
-    if let Some(ep) = debug_endpoint() {
-        start.endpoint = Some(ep);
-        return Ok(Box::new(speechcraft_core::live::audio::NullAudio));
+fn open_audio(debug: bool, wanted: Option<&str>) -> Result<OpenedAudio, AudioFailure> {
+    if debug {
+        return Ok(OpenedAudio {
+            io: Box::new(NullAudio),
+            input_device: None,
+        });
     }
-    let audio = CpalAudio::open()?;
-    Ok(Box::new(audio))
+    let audio = CpalAudio::open_with(wanted)?;
+    let name = audio.input_device().to_owned();
+    Ok(OpenedAudio {
+        io: Box::new(audio),
+        input_device: Some(name),
+    })
 }
 
 fn busy_reply(req: Request, owner: &str) {
@@ -99,28 +136,39 @@ fn live_start(mut req: Request) {
         Ok(s) => s,
         Err(e) => return reply_json(req, 400, &json!({ "success": false, "error": e })),
     };
-    let m = manager();
-    // Refuse before touching the microphone; the manager's own check below
-    // stays authoritative for races.
-    let status = m.status();
-    if status["active"] == true {
-        let owner = status["app"].as_str().unwrap_or("").to_owned();
-        return busy_reply(req, &owner);
+    let debug = debug_endpoint();
+    let is_debug = debug.is_some();
+    if debug.is_some() {
+        start.endpoint = debug;
     }
-    let audio = match open_audio(&mut start) {
-        Ok(a) => a,
-        Err(e) => return reply_json(req, 503, &json!({ "success": false, "error": e })),
-    };
-    match m.start(start, audio) {
-        Ok(id) => reply_json(req, 200, &json!({ "success": true, "session_id": id })),
-        Err(StartError::Busy { owner }) => busy_reply(req, &owner),
-        Err(e @ (StartError::NoKey(_) | StartError::Connect(_))) => {
-            reply_json(
+    start.lease = Some(lease());
+    let env_mic = std::env::var(mic::MIC_ENV).ok();
+    let wanted = mic::wanted(
+        start.input_device.as_deref(),
+        env_mic.as_deref(),
+        LIVE_MIC.get().map(String::as_str),
+    );
+    let m = manager();
+    let reserved = match m.reserve(start) {
+        Ok(r) => r,
+        Err(StartError::Busy { owner }) => return busy_reply(req, &owner),
+        Err(e) => {
+            return reply_json(
                 req,
                 503,
                 &json!({ "success": false, "error": e.to_string() }),
-            );
+            )
         }
+    };
+    reply_json(
+        req,
+        202,
+        &json!({ "success": true, "session_id": reserved.session_id, "since": reserved.since }),
+    );
+    // The request has its own thread; the caller already has its answer.
+    let audio = open_audio(is_debug, wanted.as_deref());
+    if let Err(e) = m.launch(reserved, audio) {
+        eprintln!("[speechcraft] live session did not start: {e}");
     }
 }
 
@@ -177,6 +225,7 @@ fn live_events(req: Request) {
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
     let m = manager();
+    m.touch();
     let (events, next) = m.events(since);
     reply_json(
         req,
@@ -216,7 +265,10 @@ pub fn handle(mut req: Request) {
             live_flag(req, "external_sound", |b| manager().gate(b));
         }
         (Method::Get, "/api/v1/live/events") => live_events(req),
-        (Method::Get, "/api/v1/live/status") => reply_json(req, 200, &manager().status()),
+        (Method::Get, "/api/v1/live/status") => {
+            manager().touch();
+            reply_json(req, 200, &manager().status());
+        }
         (Method::Get, "/api/v1/voices") => reply_json(req, 200, &speak::voices_json()),
         (Method::Post, "/api/v1/stop") => {
             speak::speaker().stop();

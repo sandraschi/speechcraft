@@ -1,19 +1,20 @@
 //! Audio input and output for live sessions. The session talks to an
-//! `AudioIo`; `CpalAudio` is the real one (default microphone and speaker),
-//! tests use a silent fake.
+//! `AudioIo`; `CpalAudio` is the real one (chosen microphone, default
+//! speaker), tests use a silent fake.
 
+use super::mic;
 use speechcraft_dsp::capture::AudioCaptureManager;
 use speechcraft_dsp::stream_player::StreamPlayer;
 use speechcraft_dsp::AudioRingBuffer;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 
 /// Samples in one 100 ms microphone chunk at 16 kHz.
 pub const MIC_CHUNK: usize = 1600;
-/// How long to wait for the microphone to open.
-const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// How long to wait for a microphone to open.
+const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
 /// Two seconds of 16 kHz capture.
 const RING_CAPACITY: usize = 32_000;
 /// Never hold more than two seconds of unsent microphone audio.
@@ -51,14 +52,174 @@ fn lock(ring: &Mutex<AudioRingBuffer>) -> MutexGuard<'_, AudioRingBuffer> {
     ring.lock().unwrap_or_else(|p| p.into_inner())
 }
 
+/// Why audio could not be opened: `reason` is the session end reason
+/// (`mic` or `speaker`), `message` the German text for the user.
+#[derive(Clone, Debug)]
+pub struct AudioFailure {
+    pub reason: &'static str,
+    pub message: String,
+}
+
+/// Microphones whose open never returned (for the life of the process) and
+/// those with an open still in flight: neither is opened again.
+struct MicBook {
+    hung: HashSet<String>,
+    opening: HashSet<String>,
+}
+
+fn mic_book() -> MutexGuard<'static, MicBook> {
+    static BOOK: OnceLock<Mutex<MicBook>> = OnceLock::new();
+    BOOK.get_or_init(|| {
+        Mutex::new(MicBook {
+            hung: HashSet::new(),
+            opening: HashSet::new(),
+        })
+    })
+    .lock()
+    .unwrap_or_else(|p| p.into_inner())
+}
+
+fn unusable(name: &str) -> bool {
+    let b = mic_book();
+    b.hung.contains(name) || b.opening.contains(name)
+}
+
+/// A running capture: dropping `stop` ends it.
+struct Capture {
+    ring: Arc<Mutex<AudioRingBuffer>>,
+    stop: mpsc::Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+enum MicError {
+    Hung,
+    Failed(String),
+}
+
+/// Open one input device by its exact name, waiting at most `MIC_OPEN_TIMEOUT`.
+fn open_mic(name: &str) -> Result<Capture, MicError> {
+    {
+        let mut b = mic_book();
+        if b.hung.contains(name) || b.opening.contains(name) {
+            return Err(MicError::Hung);
+        }
+        b.opening.insert(name.to_owned());
+    }
+    let ring = Arc::new(Mutex::new(AudioRingBuffer::new(RING_CAPACITY)));
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let (stop_tx, stop_rx) = mpsc::channel::<()>();
+    let cap_ring = Arc::clone(&ring);
+    let dev = name.to_owned();
+    // The cpal input stream is not Send everywhere, so it lives on its
+    // own thread until `stop` is dropped.
+    let spawned = thread::Builder::new()
+        .name("speechcraft-live-mic".into())
+        .spawn(move || {
+            let mut mgr = AudioCaptureManager::new();
+            let r = mgr.start_capture(Some(&dev), cap_ring);
+            mic_book().opening.remove(&dev);
+            match r {
+                Ok(_) => {
+                    let _ = ready_tx.send(Ok(()));
+                    let _ = stop_rx.recv();
+                    mgr.stop_capture();
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e.to_string()));
+                }
+            }
+        });
+    let thread = match spawned {
+        Ok(t) => t,
+        Err(e) => {
+            mic_book().opening.remove(name);
+            return Err(MicError::Failed(format!("Mikrofon-Thread: {e}")));
+        }
+    };
+    // Opening a stuck input device can block inside the driver; do not hang
+    // the session start with it. On timeout `stop` is dropped, so the capture
+    // thread ends itself if the device ever answers.
+    match ready_rx.recv_timeout(MIC_OPEN_TIMEOUT) {
+        Ok(Ok(())) => Ok(Capture {
+            ring,
+            stop: stop_tx,
+            thread,
+        }),
+        Ok(Err(e)) => Err(MicError::Failed(e)),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            mic_book().hung.insert(name.to_owned());
+            Err(MicError::Hung)
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(MicError::Failed("Mikrofon-Thread beendet".into()))
+        }
+    }
+}
+
+const CHOOSE_HINT: &str = "Mikrofon w\u{e4}hlen: SPEECHCRAFT_LIVE_MIC=<Teil des Namens> (oder speechcraft-mcp --serve --live-mic <Name>)";
+
+fn mic_failure(message: String) -> AudioFailure {
+    AudioFailure {
+        reason: "mic",
+        message,
+    }
+}
+
+fn not_opening(name: &str, err: &MicError) -> String {
+    match err {
+        MicError::Hung => {
+            format!("Mikrofon {name} \u{f6}ffnet nicht (von anderer App belegt?). {CHOOSE_HINT}")
+        }
+        MicError::Failed(e) => {
+            format!("Mikrofon {name} \u{f6}ffnet nicht: {e}. {CHOOSE_HINT}")
+        }
+    }
+}
+
+/// Pick and open the microphone: `wanted` (part of a name) if given,
+/// otherwise the default input, then one "Broadcast" input.
+fn open_chosen_mic(wanted: Option<&str>) -> Result<(Capture, String), AudioFailure> {
+    let devices = AudioCaptureManager::new().list_input_devices();
+    let names: Vec<String> = devices.iter().map(|d| d.name.clone()).collect();
+    let listed = if names.is_empty() {
+        "keine".to_string()
+    } else {
+        names.join(", ")
+    };
+    if let Some(w) = wanted {
+        let Some(name) = mic::find(&names, w) else {
+            return Err(mic_failure(format!(
+                "Kein Mikrofon passt zu \"{w}\". Vorhanden: {listed}. {CHOOSE_HINT}"
+            )));
+        };
+        return open_mic(&name)
+            .map(|c| (c, name.clone()))
+            .map_err(|e| mic_failure(not_opening(&name, &e)));
+    }
+    let default = devices
+        .iter()
+        .find(|d| d.is_default)
+        .map(|d| d.name.as_str());
+    let candidates = mic::auto_candidates(&names, default, &unusable);
+    let mut last =
+        format!("Kein brauchbares Mikrofon gefunden. Vorhanden: {listed}. {CHOOSE_HINT}");
+    for name in candidates {
+        match open_mic(&name) {
+            Ok(c) => return Ok((c, name)),
+            Err(e) => last = not_opening(&name, &e),
+        }
+    }
+    Err(mic_failure(last))
+}
+
 fn to_pcm16(s: f32) -> i16 {
     // Clamped to [-1, 1] first, so the product always fits in i16.
     (s.clamp(-1.0, 1.0) * 32767.0) as i16
 }
 
-/// Default microphone (captured, downmixed and resampled to 16 kHz by
-/// `AudioCaptureManager`) and default speaker (`StreamPlayer`). Dropping it
-/// releases both devices.
+/// The chosen microphone (captured, downmixed and resampled to 16 kHz by
+/// `AudioCaptureManager`) and the default speaker (`StreamPlayer`). Dropping
+/// it releases both devices.
 pub struct CpalAudio {
     ring: Arc<Mutex<AudioRingBuffer>>,
     read_total: usize,
@@ -66,55 +227,38 @@ pub struct CpalAudio {
     player: StreamPlayer,
     stop: Option<mpsc::Sender<()>>,
     capture: Option<JoinHandle<()>>,
+    input_device: String,
 }
 
 impl CpalAudio {
-    /// Open the default speaker and microphone.
+    /// Open the default speaker and the automatically chosen microphone.
     pub fn open() -> Result<CpalAudio, String> {
-        let player = StreamPlayer::open().map_err(|e| format!("speaker: {e}"))?;
-        let ring = Arc::new(Mutex::new(AudioRingBuffer::new(RING_CAPACITY)));
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let cap_ring = Arc::clone(&ring);
-        // The cpal input stream is not Send everywhere, so it lives on its
-        // own thread until `stop` is dropped.
-        let capture = thread::Builder::new()
-            .name("speechcraft-live-mic".into())
-            .spawn(move || {
-                let mut mgr = AudioCaptureManager::new();
-                match mgr.start_capture(None, cap_ring) {
-                    Ok(_) => {
-                        let _ = ready_tx.send(Ok(()));
-                        let _ = stop_rx.recv();
-                        mgr.stop_capture();
-                    }
-                    Err(e) => {
-                        let _ = ready_tx.send(Err(format!("microphone: {e}")));
-                    }
-                }
-            })
-            .map_err(|e| format!("microphone thread: {e}"))?;
-        // Opening a stuck input device can block inside the driver; do not
-        // hang the caller (an HTTP request) with it. On timeout `stop` is
-        // dropped, so the capture thread ends itself if the device ever answers.
-        ready_rx
-            .recv_timeout(MIC_OPEN_TIMEOUT)
-            .map_err(|e| match e {
-                mpsc::RecvTimeoutError::Timeout => format!(
-                    "microphone did not open within {} s (another app holding it?)",
-                    MIC_OPEN_TIMEOUT.as_secs()
-                ),
-                mpsc::RecvTimeoutError::Disconnected => "microphone thread ended".to_string(),
-            })??;
-        let read_total = lock(&ring).total_written();
+        Self::open_with(None).map_err(|f| f.message)
+    }
+
+    /// Open the default speaker and the microphone `wanted` names (part of a
+    /// device name, case ignored); `None` picks one as `mic` describes.
+    pub fn open_with(wanted: Option<&str>) -> Result<CpalAudio, AudioFailure> {
+        let player = StreamPlayer::open().map_err(|e| AudioFailure {
+            reason: "speaker",
+            message: format!("Lautsprecher \u{f6}ffnet nicht: {e}"),
+        })?;
+        let (cap, input_device) = open_chosen_mic(wanted)?;
+        let read_total = lock(&cap.ring).total_written();
         Ok(Self {
-            ring,
+            ring: cap.ring,
             read_total,
             pending: VecDeque::new(),
             player,
-            stop: Some(stop_tx),
-            capture: Some(capture),
+            stop: Some(cap.stop),
+            capture: Some(cap.thread),
+            input_device,
         })
+    }
+
+    /// Name of the microphone in use.
+    pub fn input_device(&self) -> &str {
+        &self.input_device
     }
 }
 
