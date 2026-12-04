@@ -72,3 +72,15 @@ fn caps_at_cap_dropping_oldest_and_seqs_keep_increasing() {
     assert_eq!(next, total as u64);
     assert!(events.windows(2).all(|w| w[0].seq < w[1].seq));
 }
+
+#[test]
+fn clear_drops_events_but_keeps_counting() {
+    let mut log = EventLog::new();
+    log.push("session", json!({"event": "ended"}));
+    let before = log.last_seq();
+    log.clear();
+    assert!(log.since(0).0.is_empty(), "old events must be gone");
+    assert_eq!(log.since(0).1, before);
+    let next = log.push("session", json!({"event": "started"}));
+    assert!(next > before, "sequence must keep counting after clear");
+}
