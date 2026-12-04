@@ -42,9 +42,7 @@ impl Gate {
             return None;
         }
         // A stored end of 0 means no model audio has been recorded yet.
-        if self.playing_until_ms > 0
-            && now_ms < self.playing_until_ms.saturating_add(TAIL_MS)
-        {
+        if self.playing_until_ms > 0 && now_ms < self.playing_until_ms.saturating_add(TAIL_MS) {
             return Some("speaking");
         }
         if self.external_sound {
