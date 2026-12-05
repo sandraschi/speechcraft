@@ -5,7 +5,7 @@ use super::audio::AudioIo;
 use super::gate::Gate;
 use super::proto::{
     audio_message, audio_stream_end_message, parse_server, setup_message, text_message,
-    tool_response_message, AudioMode, LiveConfig, ServerEvent, ToolCall,
+    tool_response_message, video_message, AudioMode, LiveConfig, ServerEvent, ToolCall,
 };
 use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
 use super::session::{lock, Shared};
@@ -330,7 +330,7 @@ impl Worker {
     fn main_loop(&mut self) -> &'static str {
         loop {
             // Controls from the HTTP side.
-            let notes = {
+            let (notes, video_frames) = {
                 let mut s = lock(&self.shared);
                 if s.stop || s.generation != self.generation {
                     return "stopped";
@@ -360,7 +360,10 @@ impl Worker {
                     self.flush_playback();
                     s = lock(&self.shared);
                 }
-                std::mem::take(&mut s.notes)
+                (
+                    std::mem::take(&mut s.notes),
+                    std::mem::take(&mut s.video_frames),
+                )
             };
             // A failed send does not reconnect at once: frames the server
             // sent before closing (resumption handle, goAway) are read first.
@@ -368,6 +371,13 @@ impl Worker {
             for note in notes {
                 if let Err(e) = self.send(&text_message(&note)) {
                     send_err = Some(e);
+                }
+            }
+            for frame in video_frames {
+                if send_err.is_none() {
+                    if let Err(e) = self.send(&video_message(&frame)) {
+                        send_err = Some(e);
+                    }
                 }
             }
 
@@ -505,6 +515,12 @@ impl Worker {
                 }
                 ServerEvent::Resumption(h) => self.resume = Some(h),
                 ServerEvent::GoAway => go_away = true,
+                ServerEvent::InteractionStatus(status) => {
+                    self.log(
+                        "interaction_status",
+                        json!({"status": status}),
+                    );
+                }
                 ServerEvent::Other => {
                     let has_tool_call = serde_json::from_str::<Value>(text)
                         .map(|v| v.get("toolCall").is_some())

@@ -38,12 +38,14 @@ fn tools() -> Vec<LiveTool> {
             command: "organ.console".into(),
             description: "console".into(),
             parameters: json!({"type": "object"}),
+            non_blocking: false,
         },
         LiveTool {
             name: "midi_play".into(),
             command: "midi.play".into(),
             description: "play".into(),
             parameters: json!({"type": "object"}),
+            non_blocking: false,
         },
     ]
 }

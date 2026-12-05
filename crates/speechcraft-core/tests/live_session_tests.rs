@@ -146,12 +146,14 @@ fn tools() -> Vec<LiveTool> {
             command: "organ.console".into(),
             description: "console".into(),
             parameters: json!({"type": "object"}),
+            non_blocking: false,
         },
         LiveTool {
             name: "midi_play".into(),
             command: "midi.play".into(),
             description: "play".into(),
             parameters: json!({"type": "object"}),
+            non_blocking: false,
         },
     ]
 }
@@ -167,6 +169,8 @@ fn req(app: &str, endpoint: String, port: u16, allowed: &[&str]) -> LiveStart {
         allowed_tools: allowed.iter().map(|s| s.to_string()).collect(),
         audio_mode: AudioMode::Headphones,
         input_device: None,
+        thinking_level: None,
+        translation: None,
         endpoint: Some(endpoint),
         lease: None,
     }

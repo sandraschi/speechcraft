@@ -21,7 +21,10 @@ fn cfg() -> LiveConfig {
             command: "organ.console".into(),
             description: "d".into(),
             parameters: json!({"type":"object","properties":{}}),
+            non_blocking: false,
         }],
+        thinking_level: None,
+        translation: None,
     }
 }
 
@@ -113,6 +116,58 @@ fn audio_mode_serializes_lowercase() {
     );
     let m: AudioMode = serde_json::from_str("\"headphones\"").unwrap();
     assert_eq!(m, AudioMode::Headphones);
+}
+
+#[test]
+fn setup_supports_thinking_level_translation_and_non_blocking_tools() {
+    let mut c = cfg();
+    c.thinking_level = Some(ThinkingLevel::Medium);
+    c.translation = Some(TranslationConfig {
+        target_language_code: "de".into(),
+        echo_target_language: true,
+    });
+    c.tools[0].non_blocking = true;
+    let m = setup_message(&c, None);
+    assert_eq!(
+        m["setup"]["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+        "MEDIUM"
+    );
+    assert_eq!(
+        m["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"],
+        "de"
+    );
+    assert_eq!(
+        m["setup"]["generationConfig"]["translationConfig"]["echoTargetLanguage"],
+        true
+    );
+    assert_eq!(
+        m["setup"]["tools"][0]["functionDeclarations"][0]["behavior"],
+        "NON_BLOCKING"
+    );
+}
+
+#[test]
+fn video_and_context_update_messages_match_wire_schema() {
+    let v = video_message(&[0xFF, 0xD8, 0xFF]);
+    assert_eq!(v["realtimeInput"]["video"]["mimeType"], "image/jpeg");
+    assert_eq!(v["realtimeInput"]["video"]["data"], "/9j/");
+
+    let u = context_update_message("user", "focus on the organ stops", false);
+    assert_eq!(u["clientContent"]["turns"][0]["role"], "user");
+    assert_eq!(
+        u["clientContent"]["turns"][0]["parts"][0]["text"],
+        "focus on the organ stops"
+    );
+    assert_eq!(u["clientContent"]["turnComplete"], false);
+}
+
+#[test]
+fn parses_interaction_status_event() {
+    let ev = parse_server(r#"{"interactionStatus":"IN_PROGRESS"}"#);
+    assert_eq!(
+        ev,
+        vec![ServerEvent::InteractionStatus("IN_PROGRESS".into())]
+    );
 }
 
 #[test]

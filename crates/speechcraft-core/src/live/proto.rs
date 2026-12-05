@@ -14,6 +14,10 @@ pub struct LiveTool {
     pub command: String,
     pub description: String,
     pub parameters: Value,
+    /// When true, declares `"behavior": "NON_BLOCKING"` so Gemini 4 Live
+    /// continues streaming spoken fillers while the tool runs asynchronously.
+    #[serde(default)]
+    pub non_blocking: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -23,6 +27,25 @@ pub enum AudioMode {
     Headphones,
 }
 
+/// Reasoning depth for Gemini 4 Live (`gemini-4-live`).
+/// `None` omits `thinkingConfig` for minimum latency.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum ThinkingLevel {
+    Minimal,
+    Low,
+    Medium,
+    High,
+}
+
+/// Real-time speech-to-speech translation config (`gemini-4-live-translate`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranslationConfig {
+    pub target_language_code: String,
+    #[serde(default)]
+    pub echo_target_language: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LiveConfig {
     pub app: String,
@@ -30,6 +53,10 @@ pub struct LiveConfig {
     pub voice: String,
     pub system_instruction: String,
     pub tools: Vec<LiveTool>,
+    #[serde(default)]
+    pub thinking_level: Option<ThinkingLevel>,
+    #[serde(default)]
+    pub translation: Option<TranslationConfig>,
 }
 
 pub fn endpoint_url(key: &str) -> String {
@@ -55,16 +82,29 @@ pub fn setup_message(cfg: &LiveConfig, resume_handle: Option<&str>) -> Value {
             None => json!({}),
         },
     });
+    if let Some(level) = cfg.thinking_level {
+        setup["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": level });
+    }
+    if let Some(tr) = &cfg.translation {
+        setup["generationConfig"]["translationConfig"] = json!({
+            "targetLanguageCode": tr.target_language_code,
+            "echoTargetLanguage": tr.echo_target_language,
+        });
+    }
     if !cfg.tools.is_empty() {
         let decls: Vec<Value> = cfg
             .tools
             .iter()
             .map(|t| {
-                json!({
+                let mut decl = json!({
                     "name": t.name,
                     "description": t.description,
                     "parameters": t.parameters,
-                })
+                });
+                if t.non_blocking {
+                    decl["behavior"] = json!("NON_BLOCKING");
+                }
+                decl
             })
             .collect();
         setup["tools"] = json!([{ "functionDeclarations": decls }]);
@@ -89,6 +129,25 @@ pub fn audio_stream_end_message() -> Value {
 
 pub fn text_message(text: &str) -> Value {
     json!({ "realtimeInput": { "text": text } })
+}
+
+/// Send one JPEG video/screen frame for proactive video analysis.
+pub fn video_message(jpeg_bytes: &[u8]) -> Value {
+    json!({
+        "realtimeInput": {
+            "video": { "mimeType": "image/jpeg", "data": STANDARD.encode(jpeg_bytes) }
+        }
+    })
+}
+
+/// Inject a mid-session context turn (`role` is `"user"` or `"model"`).
+pub fn context_update_message(role: &str, text: &str, turn_complete: bool) -> Value {
+    json!({
+        "clientContent": {
+            "turns": [{ "role": role, "parts": [{ "text": text }] }],
+            "turnComplete": turn_complete,
+        }
+    })
 }
 
 pub fn tool_response_message(id: &str, name: &str, response: Value) -> Value {
@@ -118,6 +177,8 @@ pub enum ServerEvent {
     ToolCalls(Vec<ToolCall>),
     Resumption(String),
     GoAway,
+    /// Background reasoning / async tool lifecycle (`IN_PROGRESS` or `IDLE`).
+    InteractionStatus(String),
     Other,
 }
 
@@ -190,6 +251,10 @@ pub fn parse_server(text: &str) -> Vec<ServerEvent> {
 
     if v.get("goAway").is_some() {
         out.push(ServerEvent::GoAway);
+    }
+
+    if let Some(status) = v.get("interactionStatus").and_then(Value::as_str) {
+        out.push(ServerEvent::InteractionStatus(status.to_string()));
     }
 
     if out.is_empty() && v.is_object() {

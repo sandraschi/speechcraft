@@ -593,6 +593,8 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
             AudioMode::Speaker
         },
         input_device: None,
+        thinking_level: None,
+        translation: None,
         endpoint: None,
         lease: None,
     };

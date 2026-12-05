@@ -8,6 +8,8 @@
 #![deny(clippy::unimplemented)]
 #![deny(clippy::todo)]
 
+mod live_ui;
+
 use clap::Parser;
 use databasecraft_store::DatabaseStore;
 use eframe::egui::{self, Color32, Vec2};
@@ -32,6 +34,7 @@ struct Args {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudioScreen {
     Cockpit,
+    GeminiLive,
     ProsodySculptor,
     SpokenTimeline,
     VoiceBusVault,
@@ -105,6 +108,9 @@ pub struct SpeechCraftApp {
 
     // Timeline editor
     pub new_paragraph_text: String,
+
+    // Gemini 4 Live desktop tab
+    pub gemini_live: live_ui::GeminiLivePanel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +253,7 @@ impl SpeechCraftApp {
             viz_mode: VisualizerMode::Spectrum,
             anim_phase: 0.0,
             new_paragraph_text: String::new(),
+            gemini_live: live_ui::GeminiLivePanel::default(),
         })
     }
 
@@ -386,6 +393,9 @@ impl eframe::App for SpeechCraftApp {
             visuals.panel_fill = Color32::from_rgb(10, 15, 29); // Deep Obsidian Slate
             visuals.window_fill = Color32::from_rgb(13, 20, 36);
             visuals.extreme_bg_color = Color32::from_rgb(6, 10, 20);
+            let ink = Color32::from_rgb(242, 246, 252);
+            visuals.override_text_color = Some(ink);
+            visuals.weak_text_color = Some(Color32::from_rgb(203, 213, 225));
 
             // High-contrast non-interactive background and crisp text
             visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(15, 23, 42);
@@ -416,8 +426,17 @@ impl eframe::App for SpeechCraftApp {
             ui.ctx().set_visuals(visuals);
         } else {
             let mut visuals = egui::Visuals::light();
-            visuals.panel_fill = Color32::from_rgb(248, 250, 252);
-            visuals.window_fill = Color32::from_rgb(255, 255, 255);
+            let ink = Color32::BLACK;
+            visuals.override_text_color = Some(ink);
+            visuals.weak_text_color = Some(ink);
+            visuals.panel_fill = Color32::WHITE;
+            visuals.window_fill = Color32::WHITE;
+            visuals.extreme_bg_color = Color32::WHITE;
+            visuals.faint_bg_color = Color32::WHITE;
+            visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, ink);
+            visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, ink);
+            visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ink);
+            visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, ink);
             visuals.widgets.noninteractive.bg_stroke =
                 egui::Stroke::new(1.0, Color32::from_rgb(203, 213, 225));
             ui.ctx().set_visuals(visuals);
@@ -575,6 +594,7 @@ impl eframe::App for SpeechCraftApp {
 
                 for (screen, label) in [
                     (StudioScreen::Cockpit, i18n::t(I18nKey::Cockpit, loc)),
+                    (StudioScreen::GeminiLive, "Gemini 4 Live"),
                     (
                         StudioScreen::ProsodySculptor,
                         i18n::t(I18nKey::ProsodySculptor, loc),
@@ -671,6 +691,12 @@ impl eframe::App for SpeechCraftApp {
         // 4. CENTRAL STUDIO CANVAS
         egui::CentralPanel::default().show(ui, |ui| match self.current_screen {
             StudioScreen::Cockpit => self.render_cockpit(ui),
+            StudioScreen::GeminiLive => self.gemini_live.render(
+                ui,
+                self.is_dark_theme,
+                &self.input_devices,
+                &mut self.status_msg,
+            ),
             StudioScreen::ProsodySculptor => self.render_prosody_sculptor(ui),
             StudioScreen::SpokenTimeline => self.render_spoken_timeline(ui),
             StudioScreen::VoiceBusVault => self.render_voice_bus_vault(ui),
