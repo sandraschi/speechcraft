@@ -43,6 +43,18 @@ impl RelayErr {
     }
 }
 
+/// A timeout or a reply that is not UTF-8 is a failed call (the app is still
+/// there); anything else on the socket means the app went away.
+fn io_failure(e: &std::io::Error, timeout: Duration) -> RelayErr {
+    match e.kind() {
+        ErrorKind::WouldBlock | ErrorKind::TimedOut => {
+            RelayErr::Failed(format!("app timed out after {} ms", timeout.as_millis()))
+        }
+        ErrorKind::InvalidData => RelayErr::Failed(format!("bad reply from app: {e}")),
+        _ => RelayErr::Gone(format!("app connection lost: {e}")),
+    }
+}
+
 fn relay_inner(
     port: u16,
     command: &str,
@@ -63,18 +75,12 @@ fn relay_inner(
     stream
         .write_all(line.as_bytes())
         .and_then(|()| stream.flush())
-        .map_err(|e| RelayErr::Gone(format!("app connection lost: {e}")))?;
+        .map_err(|e| io_failure(&e, timeout))?;
     let mut reply = String::new();
     match BufReader::new(stream).read_line(&mut reply) {
         Ok(0) => return Err(RelayErr::Gone("app closed the connection".into())),
         Ok(_) => {}
-        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            return Err(RelayErr::Failed(format!(
-                "app timed out after {} ms",
-                timeout.as_millis()
-            )))
-        }
-        Err(e) => return Err(RelayErr::Gone(format!("app connection lost: {e}"))),
+        Err(e) => return Err(io_failure(&e, timeout)),
     }
     let v: Value = serde_json::from_str(reply.trim())
         .map_err(|e| RelayErr::Failed(format!("bad reply from app: {e}")))?;
@@ -101,7 +107,8 @@ pub fn relay_call(
 
 /// Answer a model tool call. Returns the `response` object for
 /// `tool_response_message` (`{"result": ...}` or `{"error": "..."}`) and an outcome.
-/// A timeout is an error response with outcome `Done`.
+/// A timeout (reading or writing) or a reply that is not UTF-8 is an error
+/// response with outcome `Done`.
 pub fn answer_tool_call(
     call: &ToolCall,
     tools: &[LiveTool],

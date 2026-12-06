@@ -151,3 +151,66 @@ fn slow_app_times_out() {
     .expect_err("should time out");
     assert!(err.contains("timed out"), "{err}");
 }
+
+/// Fake control port that answers with raw bytes (one connection).
+fn fake_bytes(reply: &'static [u8]) -> u16 {
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    thread::spawn(move || {
+        if let Ok((s, _)) = l.accept() {
+            let mut r = BufReader::new(s.try_clone().expect("clone"));
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            let mut s = s;
+            let _ = s.write_all(reply);
+            // Keep the socket open a little so the client reads the reply.
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
+    port
+}
+
+#[test]
+fn non_utf8_reply_is_a_failed_call_not_app_gone() {
+    let port = fake_bytes(b"{\"ok\":true,\"result\":\"\xff\xfe\"}\n");
+    let (resp, outcome) = answer_tool_call(
+        &call("organ_console"),
+        &tools(),
+        &allowed(&["organ_console"]),
+        port,
+        T,
+    );
+    assert_eq!(outcome, RelayOutcome::Done, "{resp}");
+    assert!(resp["error"].is_string(), "{resp}");
+}
+
+#[test]
+fn write_timeout_is_a_failed_call_not_app_gone() {
+    // An app that accepts but never reads: a request bigger than the socket
+    // buffers cannot be written before the timeout.
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        if let Ok((s, _)) = l.accept() {
+            let _ = done_rx.recv_timeout(Duration::from_secs(20));
+            drop(s);
+        }
+    });
+    let big = json!({ "blob": "x".repeat(64 * 1024 * 1024) });
+    let c = ToolCall {
+        id: "c1".into(),
+        name: "organ_console".into(),
+        args: big,
+    };
+    let (resp, outcome) = answer_tool_call(
+        &c,
+        &tools(),
+        &allowed(&["organ_console"]),
+        port,
+        Duration::from_millis(300),
+    );
+    let _ = done_tx.send(());
+    assert_eq!(outcome, RelayOutcome::Done, "{resp}");
+    assert!(resp["error"].is_string(), "{resp}");
+}
