@@ -10,7 +10,9 @@
 
 use super::audio::{AudioFailure, AudioIo};
 use super::events::{EventLog, LiveEvent};
-use super::proto::{endpoint_url, AudioMode, LiveConfig, LiveTool};
+use super::proto::{
+    endpoint_url, AudioMode, LiveConfig, LiveTool, ThinkingLevel, TranslationConfig,
+};
 use super::worker::{self, Conn, Worker, WorkerInit};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,6 +22,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_MODEL: &str = "gemini-4-live";
+pub const TRANSLATE_MODEL: &str = "gemini-4-live-translate";
 pub const DEFAULT_VOICE: &str = "Algenib";
 
 /// Body of a session start request.
@@ -36,6 +39,12 @@ pub struct LiveStart {
     /// Microphone to use (part of its name, case ignored); see `live::mic`.
     #[serde(default)]
     pub input_device: Option<String>,
+    /// Reasoning depth for Gemini 4 Live (`None` = ultra-low latency default).
+    #[serde(default)]
+    pub thinking_level: Option<ThinkingLevel>,
+    /// Optional real-time speech-to-speech translation (`gemini-4-live-translate`).
+    #[serde(default)]
+    pub translation: Option<TranslationConfig>,
     /// Overrides the Gemini endpoint (tests and debug only); no key is used then.
     #[serde(skip)]
     pub endpoint: Option<String>,
@@ -101,6 +110,7 @@ pub(crate) struct Shared {
     pub(crate) stop: bool,
     pub(crate) flush: bool,
     pub(crate) notes: Vec<String>,
+    pub(crate) video_frames: Vec<Vec<u8>>,
     /// Reserved, but audio or the connection is not up yet.
     pub(crate) connecting: bool,
     pub(crate) input_device: Option<String>,
@@ -216,6 +226,7 @@ impl Manager {
         s.stop = false;
         s.flush = false;
         s.notes.clear();
+        s.video_frames.clear();
         s.input_device = None;
         s.lease = req.lease;
         s.last_poll = Some(Instant::now());
@@ -265,6 +276,8 @@ impl Manager {
             voice: req.voice.clone().unwrap_or_else(|| DEFAULT_VOICE.into()),
             system_instruction: req.system_instruction.clone(),
             tools: req.tools.clone(),
+            thinking_level: req.thinking_level,
+            translation: req.translation.clone(),
         };
         let url = req.endpoint.clone().unwrap_or_else(|| endpoint_url(&key));
         let conn = match Conn::open(&url, &cfg, None, &key) {
@@ -387,6 +400,20 @@ impl Manager {
         Ok(())
     }
 
+    /// Queue a JPEG video/screen frame for proactive video analysis.
+    /// Keeps at most 4 queued frames so stale frames never pile up.
+    pub fn send_video_frame(&self, jpeg_bytes: Vec<u8>) -> Result<(), String> {
+        let mut s = lock(&self.shared);
+        if !s.active {
+            return Err("no live session".into());
+        }
+        if s.video_frames.len() >= 4 {
+            s.video_frames.remove(0);
+        }
+        s.video_frames.push(jpeg_bytes);
+        Ok(())
+    }
+
     /// Hold-to-talk key. Pressing it also flushes the model's playback (barge-in).
     pub fn talk(&self, down: bool) {
         let mut s = lock(&self.shared);
@@ -473,6 +500,8 @@ mod tests {
             allowed_tools: Vec::new(),
             audio_mode: AudioMode::Speaker,
             input_device: None,
+            thinking_level: None,
+            translation: None,
             endpoint: None,
             lease: None,
         };
