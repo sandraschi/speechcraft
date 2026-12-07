@@ -36,10 +36,16 @@ impl Default for DashboardPanel {
     }
 }
 
+pub enum DashboardAction {
+    Navigate(StudioScreen),
+    InstallLocalModels { include_sense_voice: bool },
+}
+
 pub struct DashboardSnapshot<'a> {
     pub gemini_key_source: &'a str,
     pub gemini_live_state: &'a str,
     pub local_models: &'a ModelInventory,
+    pub models_downloading: bool,
     pub mic_count: usize,
     pub default_mic: &'a str,
     pub llm_provider: &'a str,
@@ -89,19 +95,19 @@ impl DashboardPanel {
             });
     }
 
-    /// Renders the Dashboard and returns `Some(StudioScreen)` if the user clicked a launch card or KPI.
+    /// Renders the Dashboard and returns an optional navigation or onboarding action.
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
         palette: &SkinPalette,
         snap: &DashboardSnapshot<'_>,
-    ) -> Option<StudioScreen> {
+    ) -> Option<DashboardAction> {
         self.poll();
-        if self.speak_rx.is_some() {
+        if self.speak_rx.is_some() || snap.models_downloading {
             ui.ctx().request_repaint_after(Duration::from_millis(80));
         }
 
-        let mut nav: Option<StudioScreen> = None;
+        let mut action: Option<DashboardAction> = None;
 
         egui::ScrollArea::vertical()
             .id_salt("speechcraft_dashboard_scroll")
@@ -115,6 +121,61 @@ impl DashboardPanel {
                     );
                 });
                 ui.add_space(8.0);
+
+                // First-Run Onboarding Banner: 1-click install of wake-word + local STT (no terminal!)
+                let core_models_missing = !(snap.local_models.wake
+                    && snap.local_models.vad
+                    && snap.local_models.parakeet);
+                if core_models_missing || snap.models_downloading {
+                    skin_card(ui, palette, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            status_led(
+                                ui,
+                                if snap.models_downloading {
+                                    palette.accent_a
+                                } else {
+                                    palette.accent_b
+                                },
+                            );
+                            if snap.models_downloading {
+                                ui.spinner();
+                                ui.strong(
+                                    RichText::new(
+                                        "Installing offline wake-word & speech models in background...",
+                                    )
+                                    .color(palette.accent_a),
+                                );
+                                if ui.small_button("View Progress").clicked() {
+                                    action = Some(DashboardAction::Navigate(
+                                        StudioScreen::LocalListener,
+                                    ));
+                                }
+                            } else {
+                                ui.strong(
+                                    RichText::new("First-Run Setup: Offline Wake Word & Local STT")
+                                        .color(palette.accent_b),
+                                );
+                                ui.label(
+                                    RichText::new(
+                                        "Install Silero VAD, KWS wake-word, and Parakeet/SenseVoice directly from here (no terminal needed):",
+                                    )
+                                    .color(palette.text_secondary),
+                                );
+                                if ui.button("Install DE/EN Pack (~680 MB)").clicked() {
+                                    action = Some(DashboardAction::InstallLocalModels {
+                                        include_sense_voice: false,
+                                    });
+                                }
+                                if ui.button("Install All Languages (~900 MB)").clicked() {
+                                    action = Some(DashboardAction::InstallLocalModels {
+                                        include_sense_voice: true,
+                                    });
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
+                }
 
                 // 1. Hero KPI Row (clickable -> jumps straight to that screen)
                 let model_ready_count = [
@@ -187,13 +248,16 @@ impl DashboardPanel {
                 ];
 
                 if let Some(target) = luminous_kpi_grid(ui, palette, &kpis) {
-                    nav = match target {
+                    let screen = match target {
                         1 => Some(StudioScreen::GeminiLive),
                         2 => Some(StudioScreen::LocalListener),
                         3 => Some(StudioScreen::Cockpit),
                         4 => Some(StudioScreen::LlmAi),
                         _ => None,
                     };
+                    if let Some(s) = screen {
+                        action = Some(DashboardAction::Navigate(s));
+                    }
                 }
 
                 ui.add_space(10.0);
@@ -279,7 +343,7 @@ impl DashboardPanel {
                             );
                             ui.add_space(6.0);
                             if ui.button("Open Gemini 4 Live").clicked() {
-                                nav = Some(StudioScreen::GeminiLive);
+                                action = Some(DashboardAction::Navigate(StudioScreen::GeminiLive));
                             }
                         });
                         ui.add_space(8.0);
@@ -299,10 +363,14 @@ impl DashboardPanel {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 if ui.button("Prosody Sculptor").clicked() {
-                                    nav = Some(StudioScreen::ProsodySculptor);
+                                    action = Some(DashboardAction::Navigate(
+                                        StudioScreen::ProsodySculptor,
+                                    ));
                                 }
                                 if ui.button("Spoken Timeline").clicked() {
-                                    nav = Some(StudioScreen::SpokenTimeline);
+                                    action = Some(DashboardAction::Navigate(
+                                        StudioScreen::SpokenTimeline,
+                                    ));
                                 }
                             });
                         });
@@ -323,7 +391,8 @@ impl DashboardPanel {
                             );
                             ui.add_space(6.0);
                             if ui.button("Open Local Listener").clicked() {
-                                nav = Some(StudioScreen::LocalListener);
+                                action =
+                                    Some(DashboardAction::Navigate(StudioScreen::LocalListener));
                             }
                         });
                         ui.add_space(8.0);
@@ -342,16 +411,18 @@ impl DashboardPanel {
                             ui.add_space(6.0);
                             ui.horizontal_wrapped(|ui| {
                                 if ui.button("Audio Cockpit").clicked() {
-                                    nav = Some(StudioScreen::Cockpit);
+                                    action =
+                                        Some(DashboardAction::Navigate(StudioScreen::Cockpit));
                                 }
                                 if ui.button("LLM & AI").clicked() {
-                                    nav = Some(StudioScreen::LlmAi);
+                                    action = Some(DashboardAction::Navigate(StudioScreen::LlmAi));
                                 }
                                 if ui.button("Settings & Skins").clicked() {
-                                    nav = Some(StudioScreen::Settings);
+                                    action =
+                                        Some(DashboardAction::Navigate(StudioScreen::Settings));
                                 }
                                 if ui.button("Help Center").clicked() {
-                                    nav = Some(StudioScreen::Help);
+                                    action = Some(DashboardAction::Navigate(StudioScreen::Help));
                                 }
                             });
                         });
@@ -359,6 +430,6 @@ impl DashboardPanel {
                 });
             });
 
-        nav
+        action
     }
 }

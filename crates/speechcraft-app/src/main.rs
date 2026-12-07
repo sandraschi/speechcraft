@@ -851,14 +851,24 @@ impl eframe::App for SpeechCraftApp {
                         gemini_key_source: self.gemini_live.key_source,
                         gemini_live_state: &self.gemini_live.live_state,
                         local_models: &self.local_listener.inventory,
+                        models_downloading: self.local_listener.is_downloading(),
                         mic_count: self.input_devices.len(),
                         default_mic,
                         llm_provider: &self.llm.config.provider,
                         llm_model: &self.llm.config.model,
                         timeline_count: self.engine.timeline.len(),
                     };
-                    if let Some(target) = self.dashboard.render(ui, &palette, &snap) {
-                        self.current_screen = target;
+                    match self.dashboard.render(ui, &palette, &snap) {
+                        Some(dashboard_ui::DashboardAction::Navigate(target)) => {
+                            self.current_screen = target;
+                        }
+                        Some(dashboard_ui::DashboardAction::InstallLocalModels {
+                            include_sense_voice,
+                        }) => {
+                            self.local_listener
+                                .start_model_download(include_sense_voice, &mut self.status_msg);
+                        }
+                        None => {}
                     }
                 }
                 StudioScreen::Cockpit => self.render_cockpit(ui),

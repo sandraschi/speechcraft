@@ -19,6 +19,8 @@ use std::time::Duration;
 struct SharedEvents {
     lines: Vec<String>,
     running: bool,
+    downloading: bool,
+    download_done: bool,
     last_error: Option<String>,
 }
 
@@ -64,6 +66,60 @@ impl LocalListenerPanel {
         if s.lines.len() > 200 {
             s.lines.remove(0);
         }
+    }
+
+    pub fn models_missing(&self) -> bool {
+        !(self.inventory.wake && self.inventory.vad && self.inventory.parakeet)
+    }
+
+    pub fn is_downloading(&self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .downloading
+    }
+
+    /// Downloads and unpacks the sherpa-onnx models into `model_root()` on a
+    /// background thread (zero terminal required, works from installed exe).
+    pub fn start_model_download(&mut self, include_sense_voice: bool, status_msg: &mut String) {
+        {
+            let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            if s.downloading {
+                return;
+            }
+            s.downloading = true;
+            s.download_done = false;
+            s.last_error = None;
+        }
+        let root = model_root();
+        let shared = Arc::clone(&self.shared);
+        *status_msg = format!("Downloading local speech models to {}...", root.display());
+        Self::push_event(
+            &shared,
+            format!("[download] Starting model install into {}", root.display()),
+        );
+
+        let _ = std::thread::Builder::new()
+            .name("speechcraft-model-downloader".to_string())
+            .spawn(move || {
+                let res = download_models_blocking(&root, include_sense_voice, |msg| {
+                    Self::push_event(&shared, format!("[download] {msg}"));
+                });
+                let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
+                s.downloading = false;
+                s.download_done = true;
+                match res {
+                    Ok(()) => {
+                        s.lines.push(
+                            "[download] All requested local models installed and ready.".into(),
+                        );
+                    }
+                    Err(e) => {
+                        s.last_error = Some(e.clone());
+                        s.lines.push(format!("[download-error] {e}"));
+                    }
+                }
+            });
     }
 
     fn start_listener(&mut self, status_msg: &mut String) {
@@ -137,11 +193,23 @@ impl LocalListenerPanel {
         input_devices: &[InputDeviceInfo],
         status_msg: &mut String,
     ) {
-        let (running, last_error, lines) = {
-            let s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
-            (s.running, s.last_error.clone(), s.lines.clone())
+        let (running, downloading, download_done, last_error, lines) = {
+            let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            let done = std::mem::take(&mut s.download_done);
+            (
+                s.running,
+                s.downloading,
+                done,
+                s.last_error.clone(),
+                s.lines.clone(),
+            )
         };
-        if running {
+        if download_done {
+            let root = model_root();
+            self.inventory = model_inventory(&root);
+            *status_msg = "Local speech models updated.".to_string();
+        }
+        if running || downloading {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
 
@@ -207,14 +275,22 @@ impl LocalListenerPanel {
                         *status_msg =
                             format!("Checked local models in {}", self.inventory.root.display());
                     }
+                    if self.models_missing() && !downloading {
+                        if ui.button("Install DE/EN Models (~680 MB)").clicked() {
+                            self.start_model_download(false, status_msg);
+                        }
+                        if ui.button("Install All Models (~900 MB)").clicked() {
+                            self.start_model_download(true, status_msg);
+                        }
+                    } else if downloading {
+                        ui.spinner();
+                        ui.label("Downloading & extracting models...");
+                    }
                 });
                 ui.label(
-                    egui::RichText::new(format!(
-                        "Root: {}  (run scripts/fetch-models.ps1 to download missing models)",
-                        self.inventory.root.display()
-                    ))
-                    .monospace()
-                    .size(11.0),
+                    egui::RichText::new(format!("Model folder: {}", self.inventory.root.display()))
+                        .monospace()
+                        .size(11.0),
                 );
             });
 
@@ -363,4 +439,87 @@ impl LocalListenerPanel {
                     });
             });
     }
+}
+
+/// Downloads missing sherpa-onnx models into `root` using system `curl` and `tar`.
+fn download_models_blocking(
+    root: &std::path::Path,
+    include_sense_voice: bool,
+    mut on_progress: impl FnMut(&str),
+) -> Result<(), String> {
+    use std::process::Command;
+
+    std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
+
+    let base = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+    let items: [(&str, &str, &str, bool); 4] = [
+        (
+            "vad",
+            "silero_vad.onnx",
+            "asr-models/silero_vad.onnx",
+            false,
+        ),
+        (
+            "kws",
+            "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/tokens.txt",
+            "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+            true,
+        ),
+        (
+            "parakeet",
+            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt",
+            "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+            true,
+        ),
+        (
+            "sensevoice",
+            "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt",
+            "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+            true,
+        ),
+    ];
+
+    let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
+    for (id, check, rel_url, is_archive) in items {
+        if id == "sensevoice" && !include_sense_voice {
+            continue;
+        }
+        if root.join(check).is_file() {
+            on_progress(&format!("{id}: already present"));
+            continue;
+        }
+        let filename = rel_url.rsplit('/').next().unwrap_or(id);
+        let dest = root.join(filename);
+        let url = format!("{base}/{rel_url}");
+        on_progress(&format!("Downloading {id}..."));
+        let status = Command::new(curl_bin)
+            .args(["-fSL", "--retry", "2", "-o"])
+            .arg(&dest)
+            .arg(&url)
+            .status()
+            .map_err(|e| format!("curl failed for {id}: {e}"))?;
+        if !status.success() {
+            let _ = std::fs::remove_file(&dest);
+            return Err(format!("download of {id} failed ({status})"));
+        }
+        if is_archive {
+            on_progress(&format!("Extracting {id}..."));
+            let tar_status = Command::new("tar")
+                .args(["-xjf"])
+                .arg(&dest)
+                .arg("-C")
+                .arg(root)
+                .status()
+                .map_err(|e| format!("tar failed for {id}: {e}"))?;
+            let _ = std::fs::remove_file(&dest);
+            if !tar_status.success() {
+                return Err(format!("extract of {id} failed ({tar_status})"));
+            }
+        }
+        if !root.join(check).is_file() {
+            return Err(format!("{id}: expected {check} missing after extract"));
+        }
+        on_progress(&format!("{id}: installed"));
+    }
+    Ok(())
 }
