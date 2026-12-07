@@ -1,0 +1,101 @@
+# SpeechCraft onboarding
+
+First run on a new Windows machine, in order. Each step says how to check it worked.
+
+## 1. Install
+
+Tell Claude, Cursor, Antigravity or OpenCode: **Install speechcraft from github sandraschi.**
+Or run `scripts\install-craft.ps1` (see README, Install).
+
+Check: `speechcraft-mcp --version` prints a version.
+
+## 2. Local models (once, about 900 MB)
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-models.ps1
+speechcraft-mcp models
+```
+
+Models go to `%LOCALAPPDATA%\speechcraft\models`, or to `SPEECHCRAFT_MODELS` if you set it.
+
+Check: `models` shows `true` for wake, vad, parakeet and sense_voice. Then a file test, which
+needs no microphone:
+
+```powershell
+speechcraft-mcp transcribe "$env:LOCALAPPDATA\speechcraft\models\sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\test_wavs\de.wav"
+```
+
+It should print `Alles hat ein Ende, nur die Wurst hat zwei.`
+
+## 3. Gemini key (optional: spoken replies, Gemini TTS and Gemini Live)
+
+```powershell
+speechcraft-mcp --set-gemini-key      # paste the key, Enter; stored in Windows Credential Manager
+```
+
+Without a key the listener still works; it just cannot speak its greeting and replies.
+
+## 4. Microphone permission (do this at the computer, not remotely)
+
+Windows decides per app whether it may use the microphone. A program that is not allowed yet
+does not get an error: opening the microphone just **hangs**. SpeechCraft then reports after a
+few seconds:
+
+> Mikrofon ... oeffnet nicht (von anderer App belegt?)
+
+That message usually means "not allowed", not "busy".
+
+Do this while sitting at the computer, because Windows may show a prompt that must be clicked:
+
+1. Settings > Privacy & security > Microphone: **Microphone access** on, **Let apps access your
+   microphone** on, **Let desktop apps access your microphone** on.
+2. Run the microphone check from a normal terminal on the desktop:
+
+   ```powershell
+   speechcraft-mcp listen --mic "<part of your mic name>" --router http://127.0.0.1:1/api/voice/intent --no-replies
+   ```
+
+   The dead router address means nothing you say is sent anywhere. If Windows asks whether
+   SpeechCraft may use the microphone, allow it. A JSON line with `"event":"started"` and your
+   microphone's name means it works; stop it with Ctrl+C.
+3. The permission belongs to the **program file at its path**. The installed
+   `speechcraft-mcp.exe` and a developer build in `target\release` are two different programs to
+   Windows; allow the one you will actually run (the service runs the installed one).
+
+If it still hangs, `cargo run -p speechcraft-dsp --example mic_probe -- "<mic name>"` (from the
+repo) prints each step of opening the microphone; a hang after `period` is
+`IAudioClient::Initialize`. `SPEECHCRAFT_MIC_OPEN_TIMEOUT_S=20` gives slow devices more time.
+
+Not verified yet (2026-12-07): on Goliath (Windows Insider Dev build 29704) every new Rust
+binary hung at `IAudioClient::Initialize` while Python's PortAudio opened the same microphone.
+The per-app prompt above is the most likely cause but has not been confirmed at the desk. Update
+this section once it has, with what the prompt looked like.
+
+## 5. Always-on listener as a service (optional)
+
+Only after step 4 works at the desktop:
+
+```powershell
+# elevated PowerShell
+powershell -File scripts\install-listener-service.ps1 -User ".\<your account>"
+```
+
+Use `-User`. A service under LocalSystem runs in a background session where nobody can answer a
+microphone prompt, and it does not share your desktop's microphone permission. The script asks
+for the account password itself and hands it to nssm; it is not stored or shown anywhere else.
+
+Check: `Get-Service speechcraft-listener` is Running and
+`%ProgramData%\speechcraft\logs\listener.out.log` has a `"started"` line with your microphone.
+
+Settings: `speechcraft-mcp listen --print-config > listen.json`, edit (wake phrases, emergency
+phrases, speaker, greeting, engine, mic), then rerun the install script with `-Config listen.json`.
+
+## 6. Voice bus
+
+The listener sends commands to fleet-agent (`http://127.0.0.1:10996/api/voice/intent`). Check:
+`Invoke-WebRequest http://127.0.0.1:10996/api/health` answers. Without fleet-agent the listener
+still runs and says "Sorry. voice bus not reachable".
+
+Emergency phrases (default "stop all robots") need no wake phrase. What they stop is decided by
+fleet-agent's voice registry, not by SpeechCraft; check that the registry really maps the phrase
+before relying on it.

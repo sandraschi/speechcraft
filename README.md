@@ -28,6 +28,9 @@ Tell Claude, Cursor, Antigravity, or OpenCode: **Install speechcraft from github
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-craft.ps1
 ```
 
+First run, step by step (models, Gemini key, **microphone permission**, listener service):
+[docs/ONBOARDING.md](docs/ONBOARDING.md).
+
 Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH). `-RegisterClients` also registers the MCP exe with the IDEs that are installed. `-Clients cursor,claude-desktop` limits that list. `-Mcpb` installs the Claude Desktop extension bundle.
 
 ---
