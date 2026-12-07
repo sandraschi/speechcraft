@@ -388,12 +388,9 @@ impl Worker {
             };
             // A failed send does not reconnect at once: frames the server
             // sent before closing (resumption handle, goAway) are read first.
+            // Send context updates and video frames before realtime text notes
+            // so a question queued in the same tick sees the context and image.
             let mut send_err: Option<String> = None;
-            for note in notes {
-                if let Err(e) = self.send(&text_message(&note)) {
-                    send_err = Some(e);
-                }
-            }
             for ctx in context_updates {
                 if send_err.is_none() {
                     if let Err(e) = self.send(&context_update_message(
@@ -408,6 +405,13 @@ impl Worker {
             for frame in video_frames {
                 if send_err.is_none() {
                     if let Err(e) = self.send(&video_message(&frame)) {
+                        send_err = Some(e);
+                    }
+                }
+            }
+            for note in notes {
+                if send_err.is_none() {
+                    if let Err(e) = self.send(&text_message(&note)) {
                         send_err = Some(e);
                     }
                 }

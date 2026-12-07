@@ -944,3 +944,92 @@ fn video_frame_and_context_update_reach_live_socket() {
     assert_eq!(ctx["clientContent"]["turnComplete"], false);
     m.stop();
 }
+
+/// Real Google Gemini 4 Live round-trip verifying `thinkingLevel`,
+/// `clientContent` silent context injection, `realtimeInput.video` JPEG frame,
+/// and `realtimeInput.text` -> real output transcript. Run manually with:
+/// `cargo test -p speechcraft-core --test live_session_tests live_google_ -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_google_thinking_context_video_roundtrip() {
+    use speechcraft_core::live::proto::ThinkingLevel;
+    use speechcraft_core::live::session::LiveContextUpdate;
+
+    // Tiny valid 1x1 JPEG
+    let tiny_jpeg: Vec<u8> = vec![
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00,
+        0x48, 0x00, 0x48, 0x00, 0x00, 0xFF, 0xDB, 0x00, 0x43, 0x00, 0x03, 0x02, 0x02, 0x03, 0x02,
+        0x02, 0x03, 0x03, 0x03, 0x03, 0x04, 0x03, 0x03, 0x04, 0x05, 0x08, 0x05, 0x05, 0x04, 0x04,
+        0x05, 0x0A, 0x07, 0x07, 0x06, 0x08, 0x0C, 0x0A, 0x0C, 0x0C, 0x0B, 0x0A, 0x0B, 0x0B, 0x0D,
+        0x0E, 0x12, 0x10, 0x0D, 0x0E, 0x11, 0x0E, 0x0B, 0x0B, 0x10, 0x16, 0x10, 0x11, 0x13, 0x14,
+        0x15, 0x15, 0x15, 0x0C, 0x0F, 0x17, 0x18, 0x16, 0x14, 0x18, 0x12, 0x14, 0x15, 0x14, 0xFF,
+        0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xC4, 0x00,
+        0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x09, 0xFF, 0xC4, 0x00, 0x14, 0x10, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xDA, 0x00, 0x08,
+        0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xD2, 0xCF, 0x20, 0xFF, 0xD9,
+    ];
+
+    let start = LiveStart {
+        app: "live-verify".into(),
+        system_instruction: "Reply in at most 8 English words.".into(),
+        voice: None,
+        model: None, // gemini-4-live
+        tools: Vec::new(),
+        tool_port: 0,
+        allowed_tools: Vec::new(),
+        audio_mode: AudioMode::Headphones,
+        input_device: None,
+        thinking_level: Some(ThinkingLevel::Low),
+        translation: None,
+        endpoint: None,
+        lease: None,
+    };
+    let m = Manager::new();
+    let (audio, rec) = NullAudio::boxed();
+    let id = m
+        .start(start, audio)
+        .expect("connect to gemini-4-live with thinkingLevel=LOW");
+    eprintln!("[live-verify] connected: {id}");
+
+    m.send_context_update(LiveContextUpdate {
+        text: "The project name is VIENNA42.".into(),
+        role: "user".into(),
+        turn_complete: false,
+    })
+    .expect("send clientContent");
+    m.send_video_frame(tiny_jpeg).expect("send video frame");
+    m.update(LiveUpdate {
+        note: Some("What is the project name?".into()),
+        ..Default::default()
+    })
+    .expect("send realtime text");
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut got_final = false;
+    let mut seq = 0;
+    while Instant::now() < deadline && !got_final {
+        let (evs, next) = m.events(seq);
+        seq = next;
+        for e in evs {
+            eprintln!("[live-verify] {} {}", e.kind, e.data);
+            if e.kind == "transcript" && e.data["role"] == "model" && e.data["final"] == true {
+                got_final = true;
+            }
+            if e.kind == "error" {
+                panic!("live error: {}", e.data);
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let plays = rec.lock().expect("rec").plays;
+    m.stop();
+    assert!(
+        got_final,
+        "expected final model transcript from gemini-4-live"
+    );
+    assert!(
+        plays > 0,
+        "expected 24kHz PCM audio chunks from gemini-4-live"
+    );
+}
