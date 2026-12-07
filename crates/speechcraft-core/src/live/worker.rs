@@ -4,8 +4,9 @@
 use super::audio::AudioIo;
 use super::gate::Gate;
 use super::proto::{
-    audio_message, audio_stream_end_message, parse_server, setup_message, text_message,
-    tool_response_message, video_message, AudioMode, LiveConfig, ServerEvent, ToolCall,
+    audio_message, audio_stream_end_message, context_update_message, parse_server, setup_message,
+    text_message, tool_response_message, video_message, AudioMode, LiveConfig, ServerEvent,
+    ToolCall,
 };
 use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
 use super::session::{lock, Shared};
@@ -343,7 +344,7 @@ impl Worker {
     fn main_loop(&mut self) -> &'static str {
         loop {
             // Controls from the HTTP side.
-            let (notes, video_frames) = {
+            let (notes, context_updates, video_frames) = {
                 let mut s = lock(&self.shared);
                 if s.stop || s.generation != self.generation {
                     return "stopped";
@@ -381,6 +382,7 @@ impl Worker {
                 }
                 (
                     std::mem::take(&mut s.notes),
+                    std::mem::take(&mut s.context_updates),
                     std::mem::take(&mut s.video_frames),
                 )
             };
@@ -390,6 +392,15 @@ impl Worker {
             for note in notes {
                 if let Err(e) = self.send(&text_message(&note)) {
                     send_err = Some(e);
+                }
+            }
+            for ctx in context_updates {
+                if send_err.is_none() {
+                    if let Err(e) =
+                        self.send(&context_update_message(&ctx.role, &ctx.text, ctx.turn_complete))
+                    {
+                        send_err = Some(e);
+                    }
                 }
             }
             for frame in video_frames {

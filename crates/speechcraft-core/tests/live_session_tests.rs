@@ -904,3 +904,43 @@ fn a_tool_answer_that_outlives_its_connection_is_reported_lost() {
     assert_eq!(m.status()["active"], true);
     m.stop();
 }
+
+#[test]
+fn video_frame_and_context_update_reach_live_socket() {
+    let (vid_tx, vid_rx) = mpsc::channel::<Value>();
+    let (ctx_tx, ctx_rx) = mpsc::channel::<Value>();
+    let ep = fake_live(1, move |_, mut ws| {
+        handshake(&mut ws);
+        while let Some(v) = read_json(&mut ws) {
+            if v["realtimeInput"].get("video").is_some() {
+                let _ = vid_tx.send(v);
+            } else if v.get("clientContent").is_some() {
+                let _ = ctx_tx.send(v);
+            }
+        }
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    m.start(req("speechcraft-studio", ep, 1, &[]), audio)
+        .expect("start");
+    m.send_video_frame(vec![0xFF, 0xD8, 0xFF]).expect("video");
+    m.send_context_update(speechcraft_core::live::session::LiveContextUpdate {
+        text: "focus on the choir organ".into(),
+        role: "user".into(),
+        turn_complete: false,
+    })
+    .expect("context");
+
+    let vid = vid_rx.recv_timeout(WAIT).expect("video frame sent");
+    assert_eq!(vid["realtimeInput"]["video"]["mimeType"], "image/jpeg");
+    assert_eq!(vid["realtimeInput"]["video"]["data"], "/9j/");
+
+    let ctx = ctx_rx.recv_timeout(WAIT).expect("context update sent");
+    assert_eq!(ctx["clientContent"]["turns"][0]["role"], "user");
+    assert_eq!(
+        ctx["clientContent"]["turns"][0]["parts"][0]["text"],
+        "focus on the choir organ"
+    );
+    assert_eq!(ctx["clientContent"]["turnComplete"], false);
+    m.stop();
+}

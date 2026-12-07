@@ -8,6 +8,8 @@
 //! (audio is opened by the caller in between) and logs `session started`, or
 //! `error` and `session ended`. `start` does both in one call.
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use super::audio::{AudioFailure, AudioIo};
 use super::events::{EventLog, LiveEvent};
 use super::proto::{
@@ -62,6 +64,20 @@ pub struct LiveUpdate {
     pub note: Option<String>,
 }
 
+fn default_context_role() -> String {
+    "user".to_string()
+}
+
+/// Mid-session `clientContent` context turn injected into an active session.
+#[derive(Clone, Debug, Deserialize)]
+pub struct LiveContextUpdate {
+    pub text: String,
+    #[serde(default = "default_context_role")]
+    pub role: String,
+    #[serde(default)]
+    pub turn_complete: bool,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("a live session is already running for {owner}")]
@@ -110,6 +126,7 @@ pub(crate) struct Shared {
     pub(crate) stop: bool,
     pub(crate) flush: bool,
     pub(crate) notes: Vec<String>,
+    pub(crate) context_updates: Vec<LiveContextUpdate>,
     pub(crate) video_frames: Vec<Vec<u8>>,
     /// Reserved, but audio or the connection is not up yet.
     pub(crate) connecting: bool,
@@ -226,6 +243,7 @@ impl Manager {
         s.stop = false;
         s.flush = false;
         s.notes.clear();
+        s.context_updates.clear();
         s.video_frames.clear();
         s.input_device = None;
         s.lease = req.lease;
@@ -403,6 +421,9 @@ impl Manager {
     /// Queue a JPEG video/screen frame for proactive video analysis.
     /// Keeps at most 4 queued frames so stale frames never pile up.
     pub fn send_video_frame(&self, jpeg_bytes: Vec<u8>) -> Result<(), String> {
+        if jpeg_bytes.is_empty() {
+            return Err("empty video frame".into());
+        }
         let mut s = lock(&self.shared);
         if !s.active {
             return Err("no live session".into());
@@ -411,6 +432,30 @@ impl Manager {
             s.video_frames.remove(0);
         }
         s.video_frames.push(jpeg_bytes);
+        Ok(())
+    }
+
+    /// Decode a base64-encoded JPEG frame and queue it for proactive video analysis.
+    pub fn send_video_frame_base64(&self, jpeg_b64: &str) -> Result<(), String> {
+        let bytes = STANDARD
+            .decode(jpeg_b64.trim())
+            .map_err(|e| format!("invalid base64 jpeg: {e}"))?;
+        self.send_video_frame(bytes)
+    }
+
+    /// Inject a mid-session `clientContent` context turn (`role` must be `"user"` or `"model"`).
+    pub fn send_context_update(&self, update: LiveContextUpdate) -> Result<(), String> {
+        if update.text.trim().is_empty() {
+            return Err("empty context text".into());
+        }
+        if update.role != "user" && update.role != "model" {
+            return Err("role must be 'user' or 'model'".into());
+        }
+        let mut s = lock(&self.shared);
+        if !s.active {
+            return Err("no live session".into());
+        }
+        s.context_updates.push(update);
         Ok(())
     }
 

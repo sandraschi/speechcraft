@@ -11,7 +11,8 @@ use speechcraft_core::live::audio::CpalAudio;
 use speechcraft_core::live::mic;
 use speechcraft_core::live::proto::{AudioMode, ThinkingLevel, TranslationConfig};
 use speechcraft_core::live::session::{
-    manager, LiveStart, LiveUpdate, OpenedAudio, DEFAULT_MODEL, DEFAULT_VOICE, TRANSLATE_MODEL,
+    manager, LiveContextUpdate, LiveStart, LiveUpdate, OpenedAudio, DEFAULT_MODEL, DEFAULT_VOICE,
+    TRANSLATE_MODEL,
 };
 use speechcraft_core::speak::{key_source, VOICES};
 use speechcraft_dsp::InputDeviceInfo;
@@ -60,6 +61,9 @@ pub struct GeminiLivePanel {
     pub system_instruction: String,
     pub selected_mic: Option<String>,
     pub text_input: String,
+    /// When true, sends `clientContent` (`turn_complete = false`) instead of `realtimeInput.text`.
+    pub silent_context_mode: bool,
+    pub video_frame_path: String,
 
     pub event_cursor: u64,
     pub live_state: String,
@@ -93,6 +97,8 @@ impl Default for GeminiLivePanel {
                     .to_string(),
             selected_mic: None,
             text_input: String::new(),
+            silent_context_mode: false,
+            video_frame_path: String::new(),
             event_cursor: 0,
             live_state: "idle".to_string(),
             interaction_status: None,
@@ -524,14 +530,20 @@ impl GeminiLivePanel {
 
         ui.add_space(8.0);
 
-        // Mid-session Text Input
+        // Mid-session Text / Context Input
         ui.horizontal(|ui| {
-            ui.label("Send Text / Context Note:");
+            ui.label("Send:");
+            ui.selectable_value(&mut self.silent_context_mode, false, "Realtime");
+            ui.selectable_value(&mut self.silent_context_mode, true, "Context (silent)");
             let resp = ui.add_enabled(
                 active && !connecting,
                 egui::TextEdit::singleline(&mut self.text_input)
-                    .hint_text("Type a message or live instruction and press Enter...")
-                    .desired_width(ui.available_width() - 100.0),
+                    .hint_text(if self.silent_context_mode {
+                        "Inject silent clientContent context without interrupting..."
+                    } else {
+                        "Type a live message and press Enter..."
+                    })
+                    .desired_width(ui.available_width() - 90.0),
             );
             let send_clicked = ui
                 .add_enabled(active && !connecting, egui::Button::new("Send"))
@@ -539,17 +551,64 @@ impl GeminiLivePanel {
             let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (send_clicked || enter) && !self.text_input.trim().is_empty() {
                 let text = self.text_input.trim().to_string();
-                if let Err(e) = manager().update(LiveUpdate {
-                    note: Some(text.clone()),
-                    ..Default::default()
-                }) {
+                let res = if self.silent_context_mode {
+                    manager().send_context_update(LiveContextUpdate {
+                        text: text.clone(),
+                        role: "user".to_string(),
+                        turn_complete: false,
+                    })
+                } else {
+                    manager().update(LiveUpdate {
+                        note: Some(text.clone()),
+                        ..Default::default()
+                    })
+                };
+                if let Err(e) = res {
                     self.last_error = Some(e);
                 } else {
+                    let role = if self.silent_context_mode {
+                        "context"
+                    } else {
+                        "user"
+                    };
                     self.transcript.push(TranscriptLine {
-                        role: "user".to_string(),
+                        role: role.to_string(),
                         text,
                     });
                     self.text_input.clear();
+                }
+            }
+        });
+
+        // Proactive Video Frame (JPEG)
+        ui.horizontal(|ui| {
+            ui.label("Video Frame (JPEG):");
+            ui.add_enabled(
+                active && !connecting,
+                egui::TextEdit::singleline(&mut self.video_frame_path)
+                    .hint_text("Path to .jpg frame for proactive video...")
+                    .desired_width(ui.available_width() - 120.0),
+            );
+            if ui
+                .add_enabled(
+                    active && !connecting && !self.video_frame_path.trim().is_empty(),
+                    egui::Button::new("Send Frame"),
+                )
+                .clicked()
+            {
+                let path = self.video_frame_path.trim();
+                match std::fs::read(path) {
+                    Ok(bytes) => match manager().send_video_frame(bytes) {
+                        Ok(()) => {
+                            *status_msg = format!("Sent video frame: {path}");
+                            self.transcript.push(TranscriptLine {
+                                role: "context".to_string(),
+                                text: format!("[JPEG frame sent: {path}]"),
+                            });
+                        }
+                        Err(e) => self.last_error = Some(e),
+                    },
+                    Err(e) => self.last_error = Some(format!("Cannot read {path}: {e}")),
                 }
             }
         });
@@ -591,6 +650,7 @@ impl GeminiLivePanel {
                         for line in &self.transcript {
                             let (tag, col) = match line.role.as_str() {
                                 "user" => ("YOU", gold),
+                                "context" => ("CTX", Color32::from_rgb(52, 211, 153)),
                                 "tool" => ("TOOL", Color32::from_rgb(168, 85, 247)),
                                 _ => ("GEMINI", accent),
                             };

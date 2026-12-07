@@ -18,6 +18,8 @@
 //! - `POST /api/v1/live/stop`    always 200; signals the session and waits up to 1.5 s for it to end,
 //!   never longer (the worker may be in a reconnect; it ends by itself shortly after)
 //! - `POST /api/v1/live/update`  `LiveUpdate` JSON; 200, or 409 when there is no session
+//! - `POST /api/v1/live/context` `LiveContextUpdate` JSON `{text, role?, turn_complete?}`; 200, 400, or 409
+//! - `POST /api/v1/live/video`   raw `image/jpeg` body or JSON `{"jpeg_base64": "..."}` (up to 2 MB); 200, 400, or 409
 //! - `POST /api/v1/live/talk`    `{"down": bool}` hold-to-talk
 //! - `POST /api/v1/live/gate`    `{"external_sound": bool}` the app's own sound is playing
 //! - `GET  /api/v1/live/events?since=N`  `{events, next, status}`
@@ -27,7 +29,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use speechcraft_core::live::audio::{AudioFailure, CpalAudio, NullAudio};
 use speechcraft_core::live::mic;
-use speechcraft_core::live::session::{manager, LiveStart, LiveUpdate, OpenedAudio, StartError};
+use speechcraft_core::live::session::{
+    manager, LiveContextUpdate, LiveStart, LiveUpdate, OpenedAudio, StartError,
+};
 use speechcraft_core::speak::{self, SpeakRequest};
 use speechcraft_core::APP_VERSION;
 use std::io::Read;
@@ -36,6 +40,7 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const MAX_BODY: u64 = 256 * 1024;
+const MAX_VIDEO_BODY: u64 = 2 * 1024 * 1024;
 
 fn header(name: &str, value: &str) -> Option<Header> {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).ok()
@@ -198,6 +203,53 @@ fn live_update(mut req: Request) {
     }
 }
 
+fn live_context(mut req: Request) {
+    let u: LiveContextUpdate = match read_json(&mut req) {
+        Ok(u) => u,
+        Err(e) => return reply_json(req, 400, &json!({ "success": false, "error": e })),
+    };
+    match manager().send_context_update(u) {
+        Ok(()) => reply_json(req, 200, &json!({ "success": true })),
+        Err(e) if e == "no live session" => {
+            reply_json(req, 409, &json!({ "success": false, "error": e }))
+        }
+        Err(e) => reply_json(req, 400, &json!({ "success": false, "error": e })),
+    }
+}
+
+fn live_video(mut req: Request) {
+    let is_jpeg = req.headers().iter().any(|h| {
+        h.field.equiv("Content-Type")
+            && h.value.as_str().to_lowercase().starts_with("image/jpeg")
+    });
+    let res = if is_jpeg {
+        let mut bytes = Vec::new();
+        match req.as_reader().take(MAX_VIDEO_BODY).read_to_end(&mut bytes) {
+            Ok(_) => manager().send_video_frame(bytes),
+            Err(e) => Err(format!("could not read jpeg body: {e}")),
+        }
+    } else {
+        let mut body = String::new();
+        match req.as_reader().take(MAX_VIDEO_BODY).read_to_string(&mut body) {
+            Ok(_) => match serde_json::from_str::<Value>(&body) {
+                Ok(v) => match v["jpeg_base64"].as_str() {
+                    Some(b64) => manager().send_video_frame_base64(b64),
+                    None => Err("body must be JSON {\"jpeg_base64\": \"...\"} or image/jpeg".into()),
+                },
+                Err(e) => Err(format!("bad request body: {e}")),
+            },
+            Err(e) => Err(format!("could not read the request: {e}")),
+        }
+    };
+    match res {
+        Ok(()) => reply_json(req, 200, &json!({ "success": true })),
+        Err(e) if e == "no live session" => {
+            reply_json(req, 409, &json!({ "success": false, "error": e }))
+        }
+        Err(e) => reply_json(req, 400, &json!({ "success": false, "error": e })),
+    }
+}
+
 fn live_flag(mut req: Request, field: &str, apply: fn(bool)) {
     let v: Value = match read_json(&mut req) {
         Ok(v) => v,
@@ -252,6 +304,7 @@ pub fn handle(mut req: Request) {
                 "endpoints": [
                     "/api/v1/speak", "/api/v1/tts", "/api/v1/stop", "/api/v1/voices",
                     "/api/v1/live/start", "/api/v1/live/stop", "/api/v1/live/update",
+                    "/api/v1/live/context", "/api/v1/live/video",
                     "/api/v1/live/talk", "/api/v1/live/gate", "/api/v1/live/events",
                     "/api/v1/live/status",
                 ],
@@ -260,6 +313,8 @@ pub fn handle(mut req: Request) {
         (Method::Post, "/api/v1/live/start") => live_start(req),
         (Method::Post, "/api/v1/live/stop") => live_stop(req),
         (Method::Post, "/api/v1/live/update") => live_update(req),
+        (Method::Post, "/api/v1/live/context") => live_context(req),
+        (Method::Post, "/api/v1/live/video") => live_video(req),
         (Method::Post, "/api/v1/live/talk") => live_flag(req, "down", |b| manager().talk(b)),
         (Method::Post, "/api/v1/live/gate") => {
             live_flag(req, "external_sound", |b| manager().gate(b));
