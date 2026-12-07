@@ -7,6 +7,7 @@ use speechcraft_core::APP_VERSION;
 use std::path::PathBuf;
 
 pub const HELP_MD: &str = include_str!("../../../HELP.md");
+pub const WORKFLOW_SKILL_MD: &str = include_str!("../../../skills/speechcraft-workflow/SKILL.md");
 const README_MD: &str = include_str!("../../../README.md");
 const CHANGELOG_MD: &str = include_str!("../../../CHANGELOG_LATEST.md");
 
@@ -36,6 +37,16 @@ pub fn app_info() -> AppInfo {
 
 pub fn shortcuts() -> Vec<ShortcutRow> {
     vec![
+        (
+            "Commands".into(),
+            "Ctrl+K / Ctrl+Shift+P".into(),
+            "Open Command Palette".into(),
+        ),
+        (
+            "Preferences".into(),
+            "Ctrl+,".into(),
+            "Open Settings & Skins".into(),
+        ),
         (
             "Layout".into(),
             "Ctrl+B".into(),
@@ -87,8 +98,25 @@ pub fn docs() -> Vec<Doc> {
     ]
 }
 
+pub fn skills() -> Vec<Doc> {
+    vec![Doc::embedded(
+        "speechcraft-workflow/SKILL.md",
+        PathBuf::from("skills/speechcraft-workflow/SKILL.md"),
+        WORKFLOW_SKILL_MD,
+    )]
+}
+
 /// Render the full 10-item Craft Help menu.
-pub fn render_help_menu(ui: &mut egui::Ui, help: &mut HelpState, on_open_help_page: &mut bool) {
+pub fn render_help_menu(
+    ui: &mut egui::Ui,
+    help: &mut HelpState,
+    on_open_help_page: &mut bool,
+    on_open_palette: &mut bool,
+) {
+    if ui.button("Command Palette... (Ctrl+K)").clicked() {
+        *on_open_palette = true;
+        ui.close();
+    }
     if ui.button("Keyboard Shortcuts... (F1)").clicked() {
         help.open(Dialog::Shortcuts);
         ui.close();
@@ -101,6 +129,7 @@ pub fn render_help_menu(ui: &mut egui::Ui, help: &mut HelpState, on_open_help_pa
         ("Tips & Tricks...", HelpTab::TipsTricks),
         ("Common Pitfalls & Safety...", HelpTab::PitfallsSafety),
         ("Planned Extensions...", HelpTab::PlannedExtensions),
+        ("Bundled Skills...", HelpTab::Skills),
         ("Other Crafts...", HelpTab::OtherCrafts),
         ("Project Files & Docs...", HelpTab::Docs),
     ] {
@@ -129,13 +158,14 @@ pub fn show_dialogs(ctx: &egui::Context, st: &mut HelpState, lang_de: bool, dark
     let info = app_info();
     let sc = shortcuts();
     let d = docs();
+    let sk = skills();
     let _ = help::show_center(
         ctx,
         st,
         &info,
         &sc,
         &d,
-        &[],
+        &sk,
         Some(HELP_MD),
         lang_de,
         dark,
@@ -173,6 +203,7 @@ pub fn render_inline_page(ui: &mut egui::Ui, st: &mut HelpState, palette: &SkinP
             (HelpTab::TipsTricks, "Tips & Tricks"),
             (HelpTab::PitfallsSafety, "Pitfalls & Safety"),
             (HelpTab::PlannedExtensions, "Planned"),
+            (HelpTab::Skills, "Bundled Skills"),
             (HelpTab::OtherCrafts, "Other Crafts"),
             (HelpTab::Docs, "Full HELP.md"),
         ] {
@@ -190,8 +221,9 @@ pub fn render_inline_page(ui: &mut egui::Ui, st: &mut HelpState, palette: &SkinP
         HelpTab::TipsTricks => sections.tips_tricks.as_str(),
         HelpTab::PitfallsSafety => sections.pitfalls_safety.as_str(),
         HelpTab::PlannedExtensions => sections.planned_extensions.as_str(),
+        HelpTab::Skills => WORKFLOW_SKILL_MD,
         HelpTab::OtherCrafts => sections.other_crafts.as_str(),
-        HelpTab::Docs | HelpTab::Skills => HELP_MD,
+        HelpTab::Docs => HELP_MD,
     };
 
     skin_card(ui, palette, |ui| {

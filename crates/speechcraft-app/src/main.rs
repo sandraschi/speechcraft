@@ -14,6 +14,7 @@ mod help_center;
 mod live_ui;
 mod llm_ui;
 mod local_ui;
+mod palette_ui;
 
 use clap::Parser;
 use craft_biz_ui::help::{Dialog as HelpDialog, HelpState};
@@ -136,6 +137,7 @@ pub struct SpeechCraftApp {
     pub llm: llm_ui::LlmSettingsPanel,
     pub chat: chat_dock::ChatDock,
     pub dashboard: dashboard_ui::DashboardPanel,
+    pub palette: palette_ui::CommandPalette,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +291,7 @@ impl SpeechCraftApp {
             llm: llm_ui::LlmSettingsPanel::default(),
             chat: chat_dock::ChatDock::default(),
             dashboard: dashboard_ui::DashboardPanel::default(),
+            palette: palette_ui::CommandPalette::default(),
         })
     }
 
@@ -427,16 +430,20 @@ impl eframe::App for SpeechCraftApp {
         let palette = self.skin.palette();
         self.is_dark_theme = !palette.is_light;
 
-        // Craft keyboard shortcuts (Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock, F1 shortcuts)
-        let (toggle_bar, toggle_side, toggle_chat, open_shortcuts) = ui.input(|i| {
-            let ctrl = i.modifiers.ctrl || i.modifiers.command;
-            (
-                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
-                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
-                ctrl && i.key_pressed(egui::Key::J),
-                i.key_pressed(egui::Key::F1),
-            )
-        });
+        // Craft keyboard shortcuts (Ctrl+K/Ctrl+Shift+P palette, Ctrl+, prefs, Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock, F1 shortcuts)
+        let (toggle_bar, toggle_side, toggle_chat, open_shortcuts, open_palette, open_prefs) = ui
+            .input(|i| {
+                let ctrl = i.modifiers.ctrl || i.modifiers.command;
+                (
+                    ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
+                    ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
+                    ctrl && i.key_pressed(egui::Key::J),
+                    i.key_pressed(egui::Key::F1),
+                    (ctrl && i.key_pressed(egui::Key::K))
+                        || (ctrl && i.modifiers.shift && i.key_pressed(egui::Key::P)),
+                    ctrl && i.key_pressed(egui::Key::Comma),
+                )
+            });
         if toggle_bar {
             self.show_buttonbar = !self.show_buttonbar;
         }
@@ -448,6 +455,12 @@ impl eframe::App for SpeechCraftApp {
         }
         if open_shortcuts {
             self.help_state.open(HelpDialog::Shortcuts);
+        }
+        if open_palette {
+            self.palette.show_open();
+        }
+        if open_prefs {
+            self.current_screen = StudioScreen::Settings;
         }
 
         // Global Scroll Wheel Zoom: Ctrl + Mouse Wheel adjusts interface scale factor
@@ -484,10 +497,11 @@ impl eframe::App for SpeechCraftApp {
             (StudioScreen::Help, "Help"),
         ];
 
-        // 1. TOP MENU BAR (Craft Menu Bar Standard)
+        // 1. TOP MENU BAR (Craft Menu Bar Standard with switch_on_hover)
         egui::Panel::top("desktop_menu_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.menu_button(i18n::t(I18nKey::File, loc), |ui| {
+                let mut menu_titles: Vec<egui::Response> = Vec::with_capacity(7);
+                let r = ui.menu_button(i18n::t(I18nKey::File, loc), |ui| {
                     if ui
                         .button(i18n::t(I18nKey::ExportBroadcastMaster, loc))
                         .clicked()
@@ -505,8 +519,26 @@ impl eframe::App for SpeechCraftApp {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
+                menu_titles.push(r.response);
 
-                ui.menu_button("View", |ui| {
+                let r = ui.menu_button("Edit", |ui| {
+                    if ui.button("Command Palette... (Ctrl+K)").clicked() {
+                        self.palette.show_open();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.button("Preferences & Skins... (Ctrl+,)").clicked() {
+                        self.current_screen = StudioScreen::Settings;
+                        ui.close();
+                    }
+                    if ui.button("LLM & AI Settings...").clicked() {
+                        self.current_screen = StudioScreen::LlmAi;
+                        ui.close();
+                    }
+                });
+                menu_titles.push(r.response);
+
+                let r = ui.menu_button("View", |ui| {
                     if ui
                         .checkbox(&mut self.show_buttonbar, "Show Buttonbar (Ctrl+B)")
                         .clicked()
@@ -564,8 +596,9 @@ impl eframe::App for SpeechCraftApp {
                         ui.close();
                     }
                 });
+                menu_titles.push(r.response);
 
-                ui.menu_button(i18n::t(I18nKey::Studio, loc), |ui| {
+                let r = ui.menu_button(i18n::t(I18nKey::Studio, loc), |ui| {
                     for (screen, label) in nav_items {
                         if ui
                             .selectable_label(self.current_screen == screen, label)
@@ -576,8 +609,9 @@ impl eframe::App for SpeechCraftApp {
                         }
                     }
                 });
+                menu_titles.push(r.response);
 
-                ui.menu_button(i18n::t(I18nKey::VoiceBus, loc), |ui| {
+                let r = ui.menu_button(i18n::t(I18nKey::VoiceBus, loc), |ui| {
                     if ui.button(i18n::t(I18nKey::StartListening, loc)).clicked() {
                         self.engine.wake_coordinator.trigger_wake();
                         self.status_msg =
@@ -591,8 +625,9 @@ impl eframe::App for SpeechCraftApp {
                         ui.close();
                     }
                 });
+                menu_titles.push(r.response);
 
-                ui.menu_button("Window", |ui| {
+                let r = ui.menu_button("Window", |ui| {
                     if ui.button("Reset Panel Layout").clicked() {
                         self.show_buttonbar = true;
                         self.show_left_sidebar = true;
@@ -605,14 +640,39 @@ impl eframe::App for SpeechCraftApp {
                     let _ = ui.checkbox(&mut self.show_left_sidebar, "Left Sidebar");
                     let _ = ui.checkbox(&mut self.show_chat_dock, "Right Chat Dock");
                 });
+                menu_titles.push(r.response);
 
-                ui.menu_button(i18n::t(I18nKey::Help, loc), |ui| {
+                let r = ui.menu_button(i18n::t(I18nKey::Help, loc), |ui| {
                     let mut open_inline = false;
-                    help_center::render_help_menu(ui, &mut self.help_state, &mut open_inline);
+                    let mut open_pal = false;
+                    help_center::render_help_menu(
+                        ui,
+                        &mut self.help_state,
+                        &mut open_inline,
+                        &mut open_pal,
+                    );
                     if open_inline {
                         self.current_screen = StudioScreen::Help;
                     }
+                    if open_pal {
+                        self.palette.show_open();
+                    }
                 });
+                menu_titles.push(r.response);
+
+                // Craft Menu Bar Standard §3.1: switch_on_hover across top menus
+                let ctx = ui.ctx();
+                let is_open = |t: &egui::Response| {
+                    egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(t))
+                };
+                if menu_titles.iter().any(is_open) {
+                    if let Some(hovered) = menu_titles
+                        .iter()
+                        .find(|t| t.hovered() && !t.clicked() && !is_open(t))
+                    {
+                        egui::Popup::open_id(ctx, egui::Popup::default_response_id(hovered));
+                    }
+                }
 
                 // Right quick toggles: Locale, Standard Craft Skin Controls (with Baroque Gold + Sun/Moon), Bars, Port
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -895,7 +955,46 @@ impl eframe::App for SpeechCraftApp {
             }
         });
 
-        // 7. MODAL CRAFT HELP DIALOGS (Shortcuts, Docs, Licenses, About)
+        // 7. COMMAND PALETTE (Ctrl+K) + MODAL CRAFT HELP DIALOGS
+        if let Some(cmd) = self.palette.render(ui.ctx(), &palette) {
+            match cmd {
+                palette_ui::PaletteCommand::Goto(s) => self.current_screen = s,
+                palette_ui::PaletteCommand::ToggleButtonbar => {
+                    self.show_buttonbar = !self.show_buttonbar;
+                }
+                palette_ui::PaletteCommand::ToggleSidebar => {
+                    self.show_left_sidebar = !self.show_left_sidebar;
+                }
+                palette_ui::PaletteCommand::ToggleChatDock => {
+                    self.show_chat_dock = !self.show_chat_dock;
+                }
+                palette_ui::PaletteCommand::ToggleStatusBar => {
+                    self.show_status_bar = !self.show_status_bar;
+                }
+                palette_ui::PaletteCommand::ResetLayout => {
+                    self.show_buttonbar = true;
+                    self.show_left_sidebar = true;
+                    self.show_chat_dock = true;
+                    self.show_status_bar = true;
+                }
+                palette_ui::PaletteCommand::ResetZoom => {
+                    self.ui_zoom = 1.0;
+                    ui.ctx().set_zoom_factor(1.0);
+                }
+                palette_ui::PaletteCommand::SelectSkin(id) => {
+                    self.skin.select(id);
+                    self.status_msg = format!("Skin switched to {}", id.label());
+                }
+                palette_ui::PaletteCommand::ToggleDaylight => {
+                    self.skin.toggle_daylight();
+                    self.status_msg = format!("Skin switched to {}", self.skin.skin.label());
+                }
+                palette_ui::PaletteCommand::OpenHelpDialog(d) => self.help_state.open(d),
+                palette_ui::PaletteCommand::OpenHelpTab(t) => self.help_state.open_tab(t),
+                palette_ui::PaletteCommand::SaveSettings => self.save_settings(),
+            }
+        }
+
         help_center::show_dialogs(
             ui.ctx(),
             &mut self.help_state,
@@ -2203,5 +2302,36 @@ mod tests {
         assert_eq!(app.skin.skin, SkinId::BaroqueGold);
         assert_eq!(SkinId::ALL.len(), 11);
         assert!(!help_center::HELP_MD.is_empty());
+        assert!(!help_center::WORKFLOW_SKILL_MD.is_empty());
+        assert!(palette_ui::all_entries().len() >= 25);
+    }
+
+    #[test]
+    fn tofu_glyph_guard_on_craft_ui_modules() {
+        let sources: [(&str, &str); 7] = [
+            ("dashboard_ui.rs", include_str!("dashboard_ui.rs")),
+            ("live_ui.rs", include_str!("live_ui.rs")),
+            ("local_ui.rs", include_str!("local_ui.rs")),
+            ("llm_ui.rs", include_str!("llm_ui.rs")),
+            ("chat_dock.rs", include_str!("chat_dock.rs")),
+            ("help_center.rs", include_str!("help_center.rs")),
+            ("palette_ui.rs", include_str!("palette_ui.rs")),
+        ];
+        for (name, src) in sources {
+            for (line_no, line) in src.lines().enumerate() {
+                for ch in line.chars() {
+                    let ok = ch.is_ascii()
+                        || matches!(ch, '\u{00B0}' | '\u{00D7}' | '\u{00B7}' | '\u{2026}');
+                    assert!(
+                        ok,
+                        "Tofu glyph U+{:04X} ('{}') found in {}:{}",
+                        ch as u32,
+                        ch,
+                        name,
+                        line_no + 1
+                    );
+                }
+            }
+        }
     }
 }

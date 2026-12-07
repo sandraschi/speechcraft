@@ -38,9 +38,9 @@ Tier 1: Core Engine ──> Tier 2: MCP / CLI ──> Tier 3: Desktop UI ──>
 - [x] Speaker voiceprint enrollment matrix and intent log monitor.
 
 ### Tier 4 — Craft Menu Bar Standard, Help Suite & Hardened Verification
-- [ ] Universal 8-menu bar (`Session`/`File`, `Edit`, `View`, `Insert`, `Commands`, `Window`, `Help`) with `switch_on_hover`.
-- [ ] Mandatory 5-dialog Help suite (`Command Palette...`, `Keyboard Shortcuts...`, `Project Files & Docs...`, `Licenses & Notices...`, `About SpeechCraft`).
-- [ ] Fleet UI/UX Pattern 2 adherence: viewport-centric navigation, top button row mapped to View toggles, panel visibility managed via `View` / `Window`.
-- [ ] Tofu Guard verification (100% font glyph coverage, zero tofu placeholder boxes).
-- [ ] Headless `--smoke` parity validation.
-- [ ] Standalone release binary packaging and NSIS installer.
+- [x] Universal menu bar (`File`, `Edit`, `View`, `Studio`, `Voice Bus`, `Window`, `Help`) with `switch_on_hover`.
+- [x] Mandatory 5-dialog Help suite (`Command Palette...` `Ctrl+K`, `Keyboard Shortcuts...` `F1`, `Project Files & Docs...` with embedded `HELP.md` + bundled `SKILL.md`, `Licenses & Notices...`, `About SpeechCraft`).
+- [x] Fleet UI/UX Pattern 2 adherence: Dashboard landing screen, switchable top Buttonbar (`Ctrl+B`), Left Sidebar (`Ctrl+Shift+B`), Right Chat Dock (`Ctrl+J`), panel visibility managed via `View` / `Window`, full `craft-biz-ui` skinning (`BaroqueGold` + 11 skins).
+- [x] Tofu Guard verification (`tofu_glyph_guard` unit test across all Tier 4 Craft UI modules).
+- [x] Headless `--smoke` parity validation (`speechcraft --smoke` and `speechcraft-mcp --smoke`).
+- [x] Standalone release binary packaging and NSIS installer (`v0.2.1` published with plain exes, NSIS setup, `.mcpb`, portable zip, `SHA256SUMS.txt`).

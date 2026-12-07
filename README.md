@@ -6,13 +6,15 @@
 ![ArtCraft harness](https://img.shields.io/badge/ArtCraft-harness-green)
 
 SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-07): spoken output with
-Gemini 3.8 Flash TTS (voice plus free-text delivery style) and two-way live voice sessions with
+Gemini 3.8 Flash TTS (voice plus free-text delivery style), two-way live voice sessions with
 Gemini 4 Live (thinking level, live translate, tool relay to the calling app, video frames, text
-context), served to other craft apps by `speechcraft-mcp --serve` on 127.0.0.1:14132, plus a
-desktop studio with a Gemini Live tab. Speech recognition currently happens only inside a Gemini
-Live session; there is no local STT engine yet. See [Status](#status---does-today--next-week--non-goals)
-for what is real and what is still scaffolding, and [Roadmap](#roadmap-absorbing-speech-mcp) for
-the plan to absorb speech-mcp.
+context), and offline in-process wake word + Silero VAD + Parakeet TDT v3 / SenseVoice STT
+(`speechcraft-local`, static `sherpa-onnx` 2.0, zero Python), served to other craft apps by
+`speechcraft-mcp --serve` on 127.0.0.1:14132 alongside the pure-Rust `egui` desktop studio
+(Dashboard, Gemini 4 Live, Local Listener, `craft-biz-ui` skins including Baroque Velvet & Gold,
+LLM & AI settings, right-sidebar Chat Dock, Command Palette, and Help Center). See
+[Status](#status---does-today--next-week--non-goals) for what is real and what is still
+scaffolding, and [Roadmap](#roadmap-absorbing-speech-mcp) for the plan to absorb speech-mcp.
 
 Original pitch (2026-11, not all of it built yet):
 
