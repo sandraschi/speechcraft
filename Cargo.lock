@@ -3707,7 +3707,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "clap",
@@ -3727,7 +3727,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3747,7 +3747,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-dsp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "cpal",
@@ -3759,7 +3759,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-local"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sentencepiece-rs",
  "serde",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "databasecraft-store",

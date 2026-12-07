@@ -26,4 +26,4 @@ pub use dispatch::{Command, SpeechCraftEngine};
 pub use models::*;
 
 pub const CONTROL_PORT: u16 = 14132;
-pub const APP_VERSION: &str = "0.2.0";
+pub const APP_VERSION: &str = "0.2.1";

@@ -1,13 +1,16 @@
-# SpeechCraft v0.2.0 (2026-12-07)
+# SpeechCraft v0.2.1 (2026-12-07)
 
 ## Highlights
-- **Gemini 4 Live (`gemini-4-live` & `gemini-4-live-translate`)**:
-  - Real-time bidirectional voice sessions over `v1beta` `BidiGenerateContent` WebSockets with 16 kHz mic streaming, 24 kHz streaming playback, barge-in, session resumption, and tool-call relay.
-  - Configurable `thinkingConfig.thinkingLevel` (`MINIMAL`..`HIGH`), live speech-to-speech `translationConfig`, `NON_BLOCKING` async tool declarations, `interactionStatus` events, mid-session `clientContent` context updates (`/api/v1/live/context`), and proactive video JPEG frames (`/api/v1/live/video`).
-- **Gemini 3.8 Flash TTS**:
-  - Local HTTP voice service (`speechcraft-mcp --serve` on port 14132) with `/api/v1/speak`, `/api/v1/tts`, `/api/v1/stop`, `/api/v1/voices`, 30 Gemini voices, and `speech_metadata.style`.
-- **In-Process Local STT, VAD & Wake Listener (`speechcraft-local`)**:
-  - Static `sherpa-onnx` 2.0 runtime (no Python): Parakeet TDT 0.6B v3 (DE/EN/EU), SenseVoice (JA/ZH/KO/EN), Silero VAD endpointing, and open-vocabulary KWS wake-word spotter routing to `fleet-agent` (`/api/voice/intent`).
-- **Desktop Studio (`speechcraft.exe`)**:
-  - New **Gemini 4 Live** tab with model/thinking/voice/mic pickers, Speaker/Headphones mode, hold-to-talk barge-in, silent `clientContent` context injection, 1-click primary screen JPEG snapshot + 3s auto-screen mode, and live transcript.
-  - New **Local Listener** tab displaying sherpa-onnx model inventory, live listener start/stop, direct `/api/voice/intent` tester, and event feed.
+- **Clean Dashboard Landing Screen**:
+  - Replaces the dense DSP screen as the default entry view with 4 clickable luminous Hero KPIs (`Gemini 4 Live`, `Local Speech`, `Audio Inputs`, `Studio LLM`), a 1-click **Quick Speak** bar (Gemini 3.8 Flash TTS with 30 voices + delivery style), and 2x2 plain-English workflow launch cards.
+  - **Zero-terminal First-Run Onboarding**: 1-click GUI downloader on both the Dashboard and Local Listener tab installs Silero VAD, KWS wake-word, Parakeet TDT v3, and SenseVoice directly into `%LOCALAPPDATA%\speechcraft\models`.
+- **Standard Craft App Shell & Full Skinning (`craft-biz-ui`)**:
+  - 11 official Craft skins including **Baroque Velvet & Gold**, **Daylight Studio**, **Archive Paper**, **Battle Console**, and **Synthwave Outrun**, with 5 card decorations (**Baroque Double Frame**, **Neon Outer Glow**, etc.) and 7 animated backdrops (**Baroque Gold Damask**, **Sparkle Club**, **Starfield Warp**, etc.).
+  - Independently switchable **Top Buttonbar** (`Ctrl+B`), **Left Sidebar** (`Ctrl+Shift+B`), **Right Enhanced Chat Dock** (`Ctrl+J`), and **Status Bar**.
+- **Enhanced Right-Sidebar Chat Dock & Shared LLM Settings (`craft-ai-core`)**:
+  - Full **LLM & AI** settings page backed by `~/.craft/ai_config.json` (all 8 canonical providers, live model discovery, Ollama VRAM switching + GPU telemetry, masked keys, live connection test).
+  - Multi-turn right-sidebar chat with context token meter, prompt inspector, cloud privacy gate, per-message Gemini 3.8 TTS **Speak** + **Auto-Speak**, and daily JSONL transcript logs.
+- **Real Craft Help Center & Embedded `HELP.md`**:
+  - Full 10-item `Help` menu (`F1` shortcuts, Getting Started, Functions, Usage GUI/CLI/MCP, Tips & Tricks, Common Pitfalls & Safety, Planned Extensions, Other Crafts, Project Files & Docs, Licenses, About) plus tabbed inline Help Center.
+- **Gemini 4 Live Wire Ordering Fix**:
+  - `clientContent` context updates and `realtimeInput.video` frames now flush before `realtimeInput.text` notes in the same worker tick (verified live against Google's `models/gemini-4-live` endpoint with `thinkingLevel: LOW`).
