@@ -9,6 +9,7 @@
 #![deny(clippy::todo)]
 
 mod chat_dock;
+mod dashboard_ui;
 mod help_center;
 mod live_ui;
 mod llm_ui;
@@ -39,9 +40,10 @@ struct Args {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudioScreen {
-    Cockpit,
+    Dashboard,
     GeminiLive,
     LocalListener,
+    Cockpit,
     ProsodySculptor,
     SpokenTimeline,
     VoiceBusVault,
@@ -133,6 +135,7 @@ pub struct SpeechCraftApp {
     pub show_status_bar: bool,
     pub llm: llm_ui::LlmSettingsPanel,
     pub chat: chat_dock::ChatDock,
+    pub dashboard: dashboard_ui::DashboardPanel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +234,7 @@ impl SpeechCraftApp {
         Ok(Self {
             store,
             engine,
-            current_screen: StudioScreen::Cockpit,
+            current_screen: StudioScreen::Dashboard,
             locale,
             is_dark_theme,
             is_authenticated: false,
@@ -285,6 +288,7 @@ impl SpeechCraftApp {
             show_status_bar: true,
             llm: llm_ui::LlmSettingsPanel::default(),
             chat: chat_dock::ChatDock::default(),
+            dashboard: dashboard_ui::DashboardPanel::default(),
         })
     }
 
@@ -459,9 +463,10 @@ impl eframe::App for SpeechCraftApp {
         let loc = self.locale;
 
         let nav_items = [
-            (StudioScreen::Cockpit, i18n::t(I18nKey::Cockpit, loc)),
+            (StudioScreen::Dashboard, "Dashboard"),
             (StudioScreen::GeminiLive, "Gemini 4 Live"),
             (StudioScreen::LocalListener, "Local Listener"),
+            (StudioScreen::Cockpit, "Audio Cockpit"),
             (
                 StudioScreen::ProsodySculptor,
                 i18n::t(I18nKey::ProsodySculptor, loc),
@@ -834,6 +839,28 @@ impl eframe::App for SpeechCraftApp {
                     .request_repaint_after(std::time::Duration::from_millis(50));
             }
             match self.current_screen {
+                StudioScreen::Dashboard => {
+                    let default_mic = self
+                        .input_devices
+                        .iter()
+                        .find(|d| d.is_default)
+                        .or_else(|| self.input_devices.first())
+                        .map(|d| d.name.as_str())
+                        .unwrap_or("No microphone");
+                    let snap = dashboard_ui::DashboardSnapshot {
+                        gemini_key_source: self.gemini_live.key_source,
+                        gemini_live_state: &self.gemini_live.live_state,
+                        local_models: &self.local_listener.inventory,
+                        mic_count: self.input_devices.len(),
+                        default_mic,
+                        llm_provider: &self.llm.config.provider,
+                        llm_model: &self.llm.config.model,
+                        timeline_count: self.engine.timeline.len(),
+                    };
+                    if let Some(target) = self.dashboard.render(ui, &palette, &snap) {
+                        self.current_screen = target;
+                    }
+                }
                 StudioScreen::Cockpit => self.render_cockpit(ui),
                 StudioScreen::GeminiLive => self.gemini_live.render(
                     ui,
@@ -2137,7 +2164,7 @@ mod tests {
     #[test]
     fn test_speechcraft_app_init() {
         let mut app = SpeechCraftApp::new().unwrap();
-        assert_eq!(app.current_screen, StudioScreen::Cockpit);
+        assert_eq!(app.current_screen, StudioScreen::Dashboard);
         assert_eq!(app.locale, AppLocale::En);
         assert_eq!(app.ui_zoom, 1.0);
         assert_eq!(app.visualizer_zoom, 1.0);
