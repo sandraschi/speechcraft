@@ -5,6 +5,17 @@
 ![MCP stdio](https://img.shields.io/badge/MCP-stdio-purple)
 ![ArtCraft harness](https://img.shields.io/badge/ArtCraft-harness-green)
 
+SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-07): spoken output with
+Gemini 3.8 Flash TTS (voice plus free-text delivery style) and two-way live voice sessions with
+Gemini 4 Live (thinking level, live translate, tool relay to the calling app, video frames, text
+context), served to other craft apps by `speechcraft-mcp --serve` on 127.0.0.1:14132, plus a
+desktop studio with a Gemini Live tab. Speech recognition currently happens only inside a Gemini
+Live session; there is no local STT engine yet. See [Status](#status---does-today--next-week--non-goals)
+for what is real and what is still scaffolding, and [Roadmap](#roadmap-absorbing-speech-mcp) for
+the plan to absorb speech-mcp.
+
+Original pitch (2026-11, not all of it built yet):
+
 > Local-First Acoustic Studio, Real-Time Wake Word Coordinator & Neural Voice Command Bus.
 
 SpeechCraft delivers low-latency, zero-panic, pure-Rust voice capabilities to the ArtCraft fleet, uniting wake word detection, ambient speech recognition, prosody shaping, and broadcast audio mastering on Port **14132**.
@@ -23,11 +34,26 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 
 ## Capabilities & Architecture
 
+The list below is the original capability set. Each item carries its real state as checked in the
+code on 2026-12-07.
+
 - **Acoustic Wake Word Engine**: Offline keyword detection (`wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`), VAD energy gating, spoken greetings, and sleep triggers.
+  *Real state: scaffolding.* The keyword templates in `speechcraft-dsp/src/keyword.rs` are
+  synthetic envelopes computed from four numbers per word, not recorded or trained models, so they
+  cannot recognise the spoken words. A real wake word (sherpa-onnx keyword spotter) is on the roadmap.
 - **Fleet Voice Command Bus**: Direct native routing to fleet-agent (`10996`) for entity execution (`fritz`, `codercraft`, `robotcraft`, `calibre`, `plexy`), with spoken feedback and audible timers.
+  *Real state: HTTP dispatch to `10996` exists; nothing feeds it real recognised speech yet.*
 - **Prosody & Phoneme Sculptor**: Interactive sliders for Pitch Semitones, Speech Rate, Chest Warmth, Breathiness, and Acoustic Gravity.
+  *Real state: the sliders shape the built-in tone synthesizer, which makes tones, not words. Real
+  speech style comes from the Gemini delivery-style text instead.*
 - **Spoken Literature Mastering**: Paragraph timeline with non-destructive regeneration and EBU R128 (-16 LUFS) broadcast loudness mastering.
+  *Real state: the timeline exists; the loudness meter is plain RMS with the LUFS offset (no
+  K-weighting, no gating), so it is not EBU R128 yet.*
 - **7-Locale Multilingual Support**: English, German, French, Spanish, Japanese, Korean, and Chinese.
+  *Real state: UI strings in 7 locales.*
+- **Voiceprints** (`speechcraft_verify_voiceprint`): *real state: hand-made 32-value acoustic
+  features with cosine similarity, not a trained speaker model; do not use it for authentication.*
+- **Gemini speech and Gemini 4 Live**: *real state: working and tested, see the sections below.*
 
 ## Getting Started
 
@@ -39,6 +65,7 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 .\start.ps1
 
 # Start the FastMCP stdio server (Port 14132)
+# (correction 2026-12-07: stdio has no port; the HTTP voice service is --serve on 14132)
 .\start.ps1 -Headless
 
 # Synthesize speech directly via CLI
@@ -50,7 +77,10 @@ cargo run -p speechcraft-mcp -- --list-devices
 
 ## FastMCP Tools (Port 14132)
 
-SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio:
+SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio (stdio has no port; the
+heading's 14132 is the `--serve` HTTP port). `speechcraft_configure_wake`,
+`speechcraft_verify_voiceprint`, `speechcraft_synthesize` and `speechcraft_export_wav` work on the
+scaffolding described above; `speechcraft_speak` is real speech.
 
 - `speechcraft_status`: Get studio status, active wake word, sensitivity, and control port.
 - `speechcraft_list_audio_devices`: Enumerate physical input microphones and audio interfaces.
@@ -92,9 +122,14 @@ Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, t
 | `POST /api/v1/tts` | Same body, returns `audio/wav` without playing |
 | `POST /api/v1/stop` | Stop speaking |
 
-## Status — does today / next week / non-goals
+## Status - does today / next week / non-goals
 
-**Does today:** 4-crate Rust ArtCraft (dsp-first), port 14132; timeline
+**Does today (2026-12-07):** Gemini 3.8 Flash TTS speak service and Gemini 4 Live session engine
+(`--serve`, 127.0.0.1:14132), Gemini Live studio tab in the app, 4 crates, about 11k lines of Rust,
+97 test functions. No local STT or neural TTS yet; wake word, voiceprint and loudness mastering are
+scaffolding (see Capabilities).
+
+*As of 2026-11:* 4-crate Rust ArtCraft (dsp-first), port 14132; timeline
 editor + visualizer momentum; 20 test fns.
 
 **Next week:** PRD (native-vs-sidecar map, bus contract pin, latency
@@ -104,9 +139,9 @@ recipe.
 **Non-goals:** single wake listener fleet-wide (bus doctrine); no mic in
 CI, ever.
 
-## Lineage — the Storytold craft-app pattern
+## Lineage - the Storytold craft-app pattern
 
-Storytold ArtCraft ([storytold/artcraft](https://github.com/storytold/artcraft) — "the IDE for artists") was the starting point. The 16 craft apps in the Storytold stable each ship one binary that is both the human CLI and the agent MCP server (stdio), headless-first, with `run.json` + report artifacts. That modus operandi and harness is what this repo implements; the code here is independent, the pattern is shared.
+Storytold ArtCraft ([storytold/artcraft](https://github.com/storytold/artcraft), "the IDE for artists") was the starting point. The 16 craft apps in the Storytold stable each ship one binary that is both the human CLI and the agent MCP server (stdio), headless-first, with `run.json` + report artifacts. That modus operandi and harness is what this repo implements; the code here is independent, the pattern is shared.
 
 ## Live voice sessions: Gemini Live (added 2026-12-03)
 
@@ -120,6 +155,8 @@ returned). Microphone 16 kHz in, speaker 24 kHz out, default devices. `--serve` 
 | `POST /api/v1/live/start` | `LiveStart` JSON (app, system_instruction, tools, tool_port, allowed_tools, audio_mode ...). 200 `{success, session_id}`; 409 `{success, error, owner}` when a session runs; 400 bad body; 503 no key, no audio device or cannot connect |
 | `POST /api/v1/live/stop` | Always 200. Signals the session and waits at most 1.5 s for it to end; `stopped` says whether it already did (a session stuck in a reconnect ends by itself a moment later, see `status`) |
 | `POST /api/v1/live/update` | `{allowed_tools?, audio_mode?, note?}`; 409 when no session |
+| `POST /api/v1/live/context` | `{text, role?, turn_complete?}` adds text context to the session; 200, 400, or 409 when no session |
+| `POST /api/v1/live/video` | raw `image/jpeg` body or `{"jpeg_base64": "..."}` (up to 2 MB) sends a video frame; 200, 400, or 409 |
 | `POST /api/v1/live/talk` | `{"down": bool}` hold-to-talk (also interrupts the model) |
 | `POST /api/v1/live/gate` | `{"external_sound": bool}` the app's own sound is playing (speaker mode) |
 | `GET /api/v1/live/events?since=N` | `{events, next, status}` transcripts, state, tool and error events |
@@ -133,3 +170,29 @@ fake server and uses a device-free audio (tests); release builds ignore it.
 `live-try --no-audio` opens neither microphone nor speaker and only checks key, TLS and setup
 against the real service. A microphone that does not open within 8 s is reported as an error
 instead of hanging the caller.
+
+## Ports
+
+- **14132** is the HTTP voice service, `speechcraft-mcp --serve` (127.0.0.1 only). It is the only
+  SpeechCraft process that listens on a port.
+- The desktop app and the stdio MCP server accept `--control <port>` (default 14132), but neither
+  opens a listener; the value is only shown in status and smoke output. Running the app and
+  `--serve` at the same time is therefore fine. (The 2026-12-03 handover worried about a clash;
+  checked 2026-12-07, there is none.)
+- Live tool calls are relayed to the *calling* app's own control port (for example OrganCraft on
+  14134), given as `tool_port` in `LiveStart`.
+
+## Roadmap: absorbing speech-mcp
+
+The plan since 2026-11 has been that SpeechCraft replaces the Python `speech-mcp` server. That has
+not happened yet. The intended route is a rebuild, not a line-by-line port:
+
+- **Local STT, VAD, wake word, diarization and Kokoro TTS in process** through k2-fsa's official
+  `sherpa-onnx` Rust crate (SenseVoice and Parakeet offline, streaming zipformer, Silero VAD,
+  keyword spotter, speaker embeddings). This replaces the FunASR sidecar and the scaffolding above.
+- **Cloud providers** over HTTP: Gemini (already here), MAI-Transcribe 2.5 for STT.
+- **Batch jobs**: transcribe a file, subtitles, audiobook.
+- **Left behind** unless asked for: speech-mcp's older or weaker engines and its side features that
+  are not speech (assistant orchestration, memory, docs Q&A, macros).
+
+speech-mcp stays in service until SpeechCraft covers what its clients use.

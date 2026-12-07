@@ -4,7 +4,11 @@
 
 ## Fleet Context
 - Local-first zero-panic Rust architecture (`crates/speechcraft-core`, `crates/speechcraft-dsp`, `crates/speechcraft-app`, `crates/speechcraft-mcp`).
-- Control port: **14132** (registered in `mcp-central-docs/operations/WEBAPP_PORTS.md`).
+- Port **14132** (registered in `mcp-central-docs/operations/WEBAPP_PORTS.md`) is the HTTP voice
+  service `speechcraft-mcp --serve`, the only listener. The app's and the stdio server's
+  `--control` flag opens no port (checked 2026-12-07).
+- Honesty: wake word templates, voiceprints and the LUFS meter are scaffolding (see README
+  Capabilities). Do not describe them as working until a real model backs them.
 - Fleet voice command bus router ingress: `http://127.0.0.1:10996/api/voice/intent`.
 - Wake words: `wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`.
 - Fleet-standard 7-locale multilingual i18n (`En`, `De`, `Fr`, `Es`, `Ja`, `Ko`, `Zh`).
