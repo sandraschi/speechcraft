@@ -9,6 +9,7 @@
 #![deny(clippy::todo)]
 
 mod live_ui;
+mod local_ui;
 
 use clap::Parser;
 use databasecraft_store::DatabaseStore;
@@ -35,6 +36,7 @@ struct Args {
 pub enum StudioScreen {
     Cockpit,
     GeminiLive,
+    LocalListener,
     ProsodySculptor,
     SpokenTimeline,
     VoiceBusVault,
@@ -111,6 +113,9 @@ pub struct SpeechCraftApp {
 
     // Gemini 4 Live desktop tab
     pub gemini_live: live_ui::GeminiLivePanel,
+
+    // Local sherpa-onnx listener tab
+    pub local_listener: local_ui::LocalListenerPanel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +259,7 @@ impl SpeechCraftApp {
             anim_phase: 0.0,
             new_paragraph_text: String::new(),
             gemini_live: live_ui::GeminiLivePanel::default(),
+            local_listener: local_ui::LocalListenerPanel::default(),
         })
     }
 
@@ -595,6 +601,7 @@ impl eframe::App for SpeechCraftApp {
                 for (screen, label) in [
                     (StudioScreen::Cockpit, i18n::t(I18nKey::Cockpit, loc)),
                     (StudioScreen::GeminiLive, "Gemini 4 Live"),
+                    (StudioScreen::LocalListener, "Local Listener"),
                     (
                         StudioScreen::ProsodySculptor,
                         i18n::t(I18nKey::ProsodySculptor, loc),
@@ -692,6 +699,12 @@ impl eframe::App for SpeechCraftApp {
         egui::CentralPanel::default().show(ui, |ui| match self.current_screen {
             StudioScreen::Cockpit => self.render_cockpit(ui),
             StudioScreen::GeminiLive => self.gemini_live.render(
+                ui,
+                self.is_dark_theme,
+                &self.input_devices,
+                &mut self.status_msg,
+            ),
+            StudioScreen::LocalListener => self.local_listener.render(
                 ui,
                 self.is_dark_theme,
                 &self.input_devices,

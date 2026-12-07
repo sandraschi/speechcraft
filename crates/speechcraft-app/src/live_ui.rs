@@ -16,7 +16,9 @@ use speechcraft_core::live::session::{
 };
 use speechcraft_core::speak::{key_source, VOICES};
 use speechcraft_dsp::InputDeviceInfo;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const MODELS: [(&str, &str); 2] = [
     (
@@ -67,6 +69,9 @@ pub struct GeminiLivePanel {
     /// When true, sends `clientContent` (`turn_complete = false`) instead of `realtimeInput.text`.
     pub silent_context_mode: bool,
     pub video_frame_path: String,
+    pub auto_screen_share: bool,
+    last_screen_capture: Option<Instant>,
+    capture_in_flight: Arc<AtomicBool>,
 
     pub event_cursor: u64,
     pub live_state: String,
@@ -102,6 +107,9 @@ impl Default for GeminiLivePanel {
             text_input: String::new(),
             silent_context_mode: false,
             video_frame_path: String::new(),
+            auto_screen_share: false,
+            last_screen_capture: None,
+            capture_in_flight: Arc::new(AtomicBool::new(false)),
             event_cursor: 0,
             live_state: "idle".to_string(),
             interaction_status: None,
@@ -274,6 +282,23 @@ impl GeminiLivePanel {
         }
     }
 
+    fn trigger_screen_snapshot(&mut self, status_msg: &mut String) {
+        if self.capture_in_flight.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.last_screen_capture = Some(Instant::now());
+        let flag = Arc::clone(&self.capture_in_flight);
+        *status_msg = "Capturing primary screen snapshot for Gemini 4 Live...".to_string();
+        let _ = std::thread::Builder::new()
+            .name("speechcraft-screen-capture".to_string())
+            .spawn(move || {
+                if let Ok(jpeg) = capture_primary_screen_jpeg() {
+                    let _ = manager().send_video_frame(jpeg);
+                }
+                flag.store(false, Ordering::SeqCst);
+            });
+    }
+
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -289,6 +314,15 @@ impl GeminiLivePanel {
         let seconds = st["seconds"].as_u64().unwrap_or(0);
         if active || connecting {
             ui.ctx().request_repaint_after(Duration::from_millis(80));
+        }
+        if active && !connecting && self.auto_screen_share {
+            let due = self
+                .last_screen_capture
+                .map(|t| t.elapsed() >= Duration::from_secs(3))
+                .unwrap_or(true);
+            if due {
+                self.trigger_screen_snapshot(status_msg);
+            }
         }
 
         let accent = if is_dark {
@@ -579,19 +613,37 @@ impl GeminiLivePanel {
             }
         });
 
-        // Proactive Video Frame (JPEG)
+        // Proactive Video Frame (JPEG / 1-Click Screen Capture)
         ui.horizontal(|ui| {
-            ui.label("Video Frame (JPEG):");
+            ui.label("Proactive Video:");
+            if ui
+                .add_enabled(
+                    active && !connecting && !self.capture_in_flight.load(Ordering::SeqCst),
+                    egui::Button::new("Send Screen Snapshot"),
+                )
+                .clicked()
+            {
+                self.trigger_screen_snapshot(status_msg);
+                self.transcript.push(TranscriptLine {
+                    role: "context".to_string(),
+                    text: "[Primary screen JPEG snapshot sent]".to_string(),
+                });
+            }
+            ui.add_enabled(
+                active && !connecting,
+                egui::Checkbox::new(&mut self.auto_screen_share, "Auto Screen (3s)"),
+            );
+            ui.separator();
             ui.add_enabled(
                 active && !connecting,
                 egui::TextEdit::singleline(&mut self.video_frame_path)
-                    .hint_text("Path to .jpg frame for proactive video...")
-                    .desired_width(ui.available_width() - 120.0),
+                    .hint_text("or .jpg file path...")
+                    .desired_width((ui.available_width() - 105.0).max(120.0)),
             );
             if ui
                 .add_enabled(
                     active && !connecting && !self.video_frame_path.trim().is_empty(),
-                    egui::Button::new("Send Frame"),
+                    egui::Button::new("Send File"),
                 )
                 .clicked()
             {
@@ -672,5 +724,67 @@ impl GeminiLivePanel {
                         }
                     });
             });
+    }
+}
+
+/// Capture the primary display as a JPEG (scaled to max 1024px wide) for
+/// Gemini 4 Live proactive video. Uses Windows `.NET System.Drawing` via
+/// `powershell.exe` so no extra native dependencies are required.
+#[cfg(windows)]
+fn capture_primary_screen_jpeg() -> Result<Vec<u8>, String> {
+    use std::process::Command;
+
+    let tmp = std::env::temp_dir().join(format!("speechcraft_frame_{}.jpg", std::process::id()));
+    let out_path = tmp.to_string_lossy().replace('\'', "''");
+    let script = format!(
+        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+         $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \
+         $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height); \
+         $g=[System.Drawing.Graphics]::FromImage($bmp); \
+         $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); \
+         $g.Dispose(); \
+         $w=[Math]::Min($b.Width,1024); \
+         $h=[int]([Math]::Round($b.Height*($w/[double]$b.Width))); \
+         $scaled=New-Object System.Drawing.Bitmap($bmp,$w,$h); \
+         $bmp.Dispose(); \
+         $scaled.Save('{out_path}',[System.Drawing.Imaging.ImageFormat]::Jpeg); \
+         $scaled.Dispose()"
+    );
+    let status = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
+        .status()
+        .map_err(|e| format!("powershell capture failed: {e}"))?;
+    if !status.success() {
+        return Err(format!("screen capture exited with {status}"));
+    }
+    let bytes = std::fs::read(&tmp).map_err(|e| format!("read capture failed: {e}"))?;
+    let _ = std::fs::remove_file(&tmp);
+    Ok(bytes)
+}
+
+#[cfg(not(windows))]
+fn capture_primary_screen_jpeg() -> Result<Vec<u8>, String> {
+    Err("1-click screen capture is only implemented on Windows".to_string())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_snapshot_returns_valid_jpeg() {
+        let bytes = capture_primary_screen_jpeg();
+        assert!(bytes.is_ok(), "capture failed: {bytes:?}");
+        if let Ok(b) = bytes {
+            assert!(b.len() > 1000, "jpeg unexpectedly small: {}", b.len());
+            assert_eq!(&b[..2], &[0xFF, 0xD8], "missing JPEG SOI marker");
+        }
     }
 }

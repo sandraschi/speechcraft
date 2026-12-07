@@ -1,0 +1,366 @@
+//! Local sherpa-onnx Wake + Silero VAD + STT + Fleet Voice Bus tab.
+//!
+//! Drives the real in-process `speechcraft_core::listen` engine (Parakeet TDT v3
+//! / SenseVoice + Silero VAD + KWS) and real `POST /api/voice/intent` dispatch
+//! to `fleet-agent` on port 10996.
+
+use eframe::egui::{self, Color32};
+use speechcraft_core::listen::{
+    model_inventory, model_root, post_intent, run_with_callback, BusIntent, ListenConfig,
+    ModelInventory, SttEngine, DEFAULT_ROUTER_URL,
+};
+use speechcraft_core::live::mic;
+use speechcraft_dsp::InputDeviceInfo;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct SharedEvents {
+    lines: Vec<String>,
+    running: bool,
+    last_error: Option<String>,
+}
+
+pub struct LocalListenerPanel {
+    pub inventory: ModelInventory,
+    pub engine: SttEngine,
+    pub wake_phrase: String,
+    pub emergency_phrase: String,
+    pub router_url: String,
+    pub greeting: String,
+    pub speak_replies: bool,
+    pub selected_mic: Option<String>,
+    pub test_transcript: String,
+
+    stop_flag: Arc<AtomicBool>,
+    shared: Arc<Mutex<SharedEvents>>,
+}
+
+impl Default for LocalListenerPanel {
+    fn default() -> Self {
+        let root = model_root();
+        let inventory = model_inventory(&root);
+        Self {
+            inventory,
+            engine: SttEngine::Parakeet,
+            wake_phrase: "hey jarvis".to_string(),
+            emergency_phrase: "stop all robots".to_string(),
+            router_url: DEFAULT_ROUTER_URL.to_string(),
+            greeting: "Yes?".to_string(),
+            speak_replies: true,
+            selected_mic: None,
+            test_transcript: "fritz gpu status".to_string(),
+            stop_flag: Arc::new(AtomicBool::new(false)),
+            shared: Arc::new(Mutex::new(SharedEvents::default())),
+        }
+    }
+}
+
+impl LocalListenerPanel {
+    fn push_event(shared: &Arc<Mutex<SharedEvents>>, line: String) {
+        let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
+        s.lines.push(line);
+        if s.lines.len() > 200 {
+            s.lines.remove(0);
+        }
+    }
+
+    fn start_listener(&mut self, status_msg: &mut String) {
+        {
+            let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            if s.running {
+                return;
+            }
+            s.running = true;
+            s.last_error = None;
+        }
+        self.stop_flag.store(false, Ordering::SeqCst);
+
+        let cfg = ListenConfig {
+            wake: vec![self.wake_phrase.trim().to_string()],
+            emergency: vec![self.emergency_phrase.trim().to_string()],
+            router_url: self.router_url.trim().to_string(),
+            greeting: self.greeting.clone(),
+            speak_replies: self.speak_replies,
+            engine: self.engine,
+            mic: self.selected_mic.clone(),
+            ..ListenConfig::default()
+        };
+        let stop = Arc::clone(&self.stop_flag);
+        let shared = Arc::clone(&self.shared);
+        *status_msg = "Starting local sherpa-onnx listener...".to_string();
+
+        let _ = std::thread::Builder::new()
+            .name("speechcraft-local-listener".to_string())
+            .spawn(move || {
+                let shared_cb = Arc::clone(&shared);
+                let res = run_with_callback(cfg, &stop, move |v| {
+                    let ev = v["event"].as_str().unwrap_or("event");
+                    Self::push_event(&shared_cb, format!("[{ev}] {v}"));
+                });
+                let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
+                s.running = false;
+                if let Err(e) = res {
+                    s.last_error = Some(e.clone());
+                    s.lines.push(format!("[error] {e}"));
+                }
+            });
+    }
+
+    fn send_test_intent(&self, status_msg: &mut String) {
+        let url = self.router_url.trim().to_string();
+        let intent = BusIntent {
+            wake: self.wake_phrase.trim().replace(' ', "_"),
+            transcript: self.test_transcript.trim().to_string(),
+            speaker: "studio".to_string(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            source: "speechcraft-app".to_string(),
+        };
+        let shared = Arc::clone(&self.shared);
+        *status_msg = format!("POSTing intent to {url}...");
+        let _ = std::thread::Builder::new()
+            .name("speechcraft-intent-test".to_string())
+            .spawn(move || {
+                let reply = post_intent(&url, &intent, Duration::from_secs(10));
+                Self::push_event(
+                    &shared,
+                    format!("[bus-test] {} -> {reply}", intent.transcript),
+                );
+            });
+    }
+
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        is_dark: bool,
+        input_devices: &[InputDeviceInfo],
+        status_msg: &mut String,
+    ) {
+        let (running, last_error, lines) = {
+            let s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            (s.running, s.last_error.clone(), s.lines.clone())
+        };
+        if running {
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
+        }
+
+        let accent = if is_dark {
+            Color32::from_rgb(56, 189, 248)
+        } else {
+            Color32::from_rgb(3, 105, 161)
+        };
+        let ok_col = Color32::from_rgb(34, 197, 94);
+        let warn_col = Color32::from_rgb(244, 63, 94);
+        let card_fill = if is_dark {
+            Color32::from_rgb(15, 23, 42)
+        } else {
+            Color32::from_rgb(241, 245, 249)
+        };
+        let card_stroke = if is_dark {
+            Color32::from_rgb(37, 52, 77)
+        } else {
+            Color32::from_rgb(203, 213, 225)
+        };
+
+        ui.horizontal(|ui| {
+            ui.heading(egui::RichText::new("Local Listener (sherpa-onnx)").color(accent));
+            ui.separator();
+            let badge = if running { "RUNNING" } else { "STOPPED" };
+            ui.strong(egui::RichText::new(badge).color(if running {
+                ok_col
+            } else {
+                Color32::GRAY
+            }));
+        });
+        ui.label("In-process KWS wake word + Silero VAD + Parakeet/SenseVoice STT -> real fleet-agent /api/voice/intent.");
+        ui.add_space(6.0);
+
+        // Model Inventory Card
+        egui::Frame::group(ui.style())
+            .fill(card_fill)
+            .stroke(egui::Stroke::new(1.0, card_stroke))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(egui::RichText::new("Models:").color(accent));
+                    for (name, present) in [
+                        ("KWS Wake", self.inventory.wake),
+                        ("Silero VAD", self.inventory.vad),
+                        ("Parakeet v3", self.inventory.parakeet),
+                        ("SenseVoice", self.inventory.sense_voice),
+                    ] {
+                        let (sym, col) = if present {
+                            ("OK", ok_col)
+                        } else {
+                            ("MISSING", warn_col)
+                        };
+                        ui.label(
+                            egui::RichText::new(format!("{name}: {sym}"))
+                                .color(col)
+                                .strong(),
+                        );
+                        ui.separator();
+                    }
+                    if ui.small_button("Refresh").clicked() {
+                        let root = model_root();
+                        self.inventory = model_inventory(&root);
+                        *status_msg =
+                            format!("Checked local models in {}", self.inventory.root.display());
+                    }
+                });
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Root: {}  (run scripts/fetch-models.ps1 to download missing models)",
+                        self.inventory.root.display()
+                    ))
+                    .monospace()
+                    .size(11.0),
+                );
+            });
+
+        ui.add_space(8.0);
+
+        // Configuration & Controls Card
+        egui::Frame::group(ui.style())
+            .fill(card_fill)
+            .stroke(egui::Stroke::new(1.0, card_stroke))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!running, |ui| {
+                    egui::Grid::new("local_listen_cfg_grid")
+                        .num_columns(4)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("STT Engine:");
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.engine,
+                                    SttEngine::Parakeet,
+                                    "Parakeet (DE/EN/EU)",
+                                );
+                                ui.selectable_value(
+                                    &mut self.engine,
+                                    SttEngine::SenseVoice,
+                                    "SenseVoice (JA/ZH/KO/EN)",
+                                );
+                            });
+
+                            ui.label("Microphone:");
+                            let mic_lbl = self
+                                .selected_mic
+                                .as_deref()
+                                .unwrap_or("Auto (skip loopback)");
+                            egui::ComboBox::from_id_salt("local_listen_mic")
+                                .selected_text(mic_lbl)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.selected_mic,
+                                        None,
+                                        "Auto (skip loopback)",
+                                    );
+                                    for d in input_devices {
+                                        let lbl = if mic::is_loopback(&d.name) {
+                                            format!("{} [loopback]", d.name)
+                                        } else {
+                                            d.name.clone()
+                                        };
+                                        ui.selectable_value(
+                                            &mut self.selected_mic,
+                                            Some(d.name.clone()),
+                                            lbl,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+
+                            ui.label("Wake Phrase:");
+                            ui.text_edit_singleline(&mut self.wake_phrase);
+                            ui.label("Emergency:");
+                            ui.text_edit_singleline(&mut self.emergency_phrase);
+                            ui.end_row();
+
+                            ui.label("Fleet Bus URL:");
+                            ui.text_edit_singleline(&mut self.router_url);
+                            ui.label("Greeting:");
+                            ui.horizontal(|ui| {
+                                ui.text_edit_singleline(&mut self.greeting);
+                                ui.checkbox(&mut self.speak_replies, "Speak replies");
+                            });
+                            ui.end_row();
+                        });
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let models_ready = self.inventory.wake
+                        && self.inventory.vad
+                        && match self.engine {
+                            SttEngine::Parakeet => self.inventory.parakeet,
+                            SttEngine::SenseVoice => self.inventory.sense_voice,
+                        };
+                    if !running {
+                        if ui
+                            .add_enabled(models_ready, egui::Button::new("Start Local Listener"))
+                            .on_disabled_hover_text("Run scripts/fetch-models.ps1 first")
+                            .clicked()
+                        {
+                            self.start_listener(status_msg);
+                        }
+                    } else if ui.button("Stop Listener").clicked() {
+                        self.stop_flag.store(true, Ordering::SeqCst);
+                        *status_msg = "Stopping local listener...".to_string();
+                    }
+
+                    ui.separator();
+                    ui.label("Direct Fleet Intent Test:");
+                    ui.text_edit_singleline(&mut self.test_transcript);
+                    if ui.button("POST /api/voice/intent").clicked()
+                        && !self.test_transcript.trim().is_empty()
+                    {
+                        self.send_test_intent(status_msg);
+                    }
+                });
+            });
+
+        if let Some(err) = last_error {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!("Error: {err}"))
+                    .color(warn_col)
+                    .strong(),
+            );
+        }
+
+        ui.add_space(8.0);
+        egui::Frame::group(ui.style())
+            .fill(card_fill)
+            .stroke(egui::Stroke::new(1.0, card_stroke))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(egui::RichText::new("Listener & Bus Events").color(accent));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Clear").clicked() {
+                            self.shared
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .lines
+                                .clear();
+                        }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .min_scrolled_height(220.0)
+                    .show(ui, |ui| {
+                        if lines.is_empty() {
+                            ui.label(
+                                egui::RichText::new("No local listener events yet.").italics(),
+                            );
+                        }
+                        for line in &lines {
+                            ui.label(egui::RichText::new(line).monospace().size(11.5));
+                        }
+                    });
+            });
+    }
+}

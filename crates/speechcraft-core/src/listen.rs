@@ -12,6 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub use speechcraft_local::models::{
+    inventory as model_inventory, model_root, Inventory as ModelInventory,
+};
+pub use speechcraft_local::stt::Engine as SttEngine;
 use speechcraft_local::stt::{Engine, Transcriber};
 use speechcraft_local::vad::Endpointer;
 use speechcraft_local::wake::{WakePhrase, WakeSpotter};
@@ -329,19 +333,32 @@ fn log(v: &Value) {
 
 /// Runs the listener on the microphone until `stop` is set. Blocking.
 pub fn run(cfg: ListenConfig, stop: &AtomicBool) -> Result<(), String> {
+    run_with_callback(cfg, stop, log)
+}
+
+/// Runs the listener on the microphone until `stop` is set, forwarding every
+/// structured event to `on_event`. Blocking.
+pub fn run_with_callback(
+    cfg: ListenConfig,
+    stop: &AtomicBool,
+    mut on_event: impl FnMut(&Value),
+) -> Result<(), String> {
     use crate::live::audio::{AudioIo, CpalAudio};
     use crate::speak::{speaker, SpeakRequest};
 
     let mut listener = Listener::open(cfg)?;
     let mut audio =
         CpalAudio::open_with(listener.config().mic.as_deref()).map_err(|f| f.message)?;
-    log(
-        &json!({"event": "started", "mic": audio.input_device(), "engine": listener.config().engine.name(),
-        "wake": listener.config().wake, "emergency": listener.config().emergency,
-        "router": listener.config().router_url}),
-    );
+    on_event(&json!({
+        "event": "started",
+        "mic": audio.input_device(),
+        "engine": listener.config().engine.name(),
+        "wake": listener.config().wake,
+        "emergency": listener.config().emergency,
+        "router": listener.config().router_url
+    }));
 
-    let say = |text: &str, audio: &mut CpalAudio| {
+    let say = |text: &str, audio: &mut CpalAudio, on_event: &mut dyn FnMut(&Value)| {
         let req = SpeakRequest {
             text: text.to_string(),
             voice: None,
@@ -349,7 +366,7 @@ pub fn run(cfg: ListenConfig, stop: &AtomicBool) -> Result<(), String> {
             model: None,
         };
         if let Err(e) = speaker().say(&req) {
-            log(&json!({"event": "speak_failed", "text": text, "error": e}));
+            on_event(&json!({"event": "speak_failed", "text": text, "error": e}));
         }
         // Drop what the microphone heard while we were talking.
         while audio.mic_chunk().is_some() {}
@@ -366,21 +383,21 @@ pub fn run(cfg: ListenConfig, stop: &AtomicBool) -> Result<(), String> {
         let samples: Vec<f32> = chunk.iter().map(|&s| f32::from(s) / 32768.0).collect();
         for action in listener.feed(&samples) {
             match action {
-                Action::Event(v) => log(&v),
-                Action::Speak(text) => say(&text, &mut audio),
+                Action::Event(v) => on_event(&v),
+                Action::Speak(text) => say(&text, &mut audio, &mut on_event),
                 Action::Route(intent) => {
                     let emergency = intent.wake == "emergency";
                     let timeout = Duration::from_secs(if emergency { 10 } else { 120 });
                     let reply = post_intent(&listener.config().router_url, &intent, timeout);
-                    log(&json!({"event": "routed", "intent": intent, "reply": reply}));
+                    on_event(&json!({"event": "routed", "intent": intent, "reply": reply}));
                     if listener.config().speak_replies || emergency {
-                        say(&spoken_reply(&reply), &mut audio);
+                        say(&spoken_reply(&reply), &mut audio, &mut on_event);
                     }
                 }
             }
         }
     }
-    log(&json!({"event": "stopped"}));
+    on_event(&json!({"event": "stopped"}));
     Ok(())
 }
 
