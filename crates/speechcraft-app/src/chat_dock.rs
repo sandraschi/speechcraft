@@ -6,10 +6,10 @@
 //! Prompt inspector, cloud privacy gate, and direct Gemini 3.8 TTS Speak button.
 
 use crate::llm_ui::LlmSettingsPanel;
-use crate::skins::Skin;
 use craft_ai_core::{
     default_endpoint, provider_label, resolve_provider, CraftAiConfig, ProviderKind,
 };
+use craft_biz_ui::skins::{skin_card, SkinPalette};
 use eframe::egui::{self, RichText};
 use serde_json::{json, Value};
 use speechcraft_core::speak::{speaker, SpeakRequest};
@@ -164,7 +164,7 @@ impl ChatDock {
     pub fn render_panel(
         &mut self,
         ui: &mut egui::Ui,
-        skin: &Skin,
+        skin: &SkinPalette,
         llm: &LlmSettingsPanel,
         live_summary: &str,
     ) {
@@ -184,14 +184,14 @@ impl ChatDock {
 
                 // Header
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong(RichText::new("Studio Chat").color(skin.accent).size(16.0));
+                    ui.strong(RichText::new("Studio Chat").color(skin.accent_a).size(16.0));
                     let model_pill = if llm.config.model.trim().is_empty() {
                         format!("{}: <no model>", llm.config.provider)
                     } else {
                         format!("{}: {}", llm.config.provider, llm.config.model)
                     };
                     if ui
-                        .small_button(RichText::new(model_pill).color(skin.secondary).monospace())
+                        .small_button(RichText::new(model_pill).color(skin.accent_b).monospace())
                         .on_hover_text("Open LLM & AI Settings")
                         .clicked()
                     {
@@ -206,7 +206,7 @@ impl ChatDock {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(format!("~{est_tokens} / 16384 tok"))
-                            .color(skin.muted)
+                            .color(skin.text_secondary)
                             .size(11.5)
                             .monospace(),
                     );
@@ -227,8 +227,8 @@ impl ChatDock {
                 if llm.is_cloud() {
                     let pname = provider_label(llm.provider_kind());
                     egui::Frame::group(ui.style())
-                        .fill(skin.secondary.gamma_multiply(0.14))
-                        .stroke(egui::Stroke::new(1.0, skin.secondary))
+                        .fill(skin.accent_b.gamma_multiply(0.14))
+                        .stroke(egui::Stroke::new(1.0, skin.accent_b))
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
@@ -243,22 +243,19 @@ impl ChatDock {
                 }
 
                 if self.show_prompt {
-                    egui::Frame::group(ui.style())
-                        .fill(skin.canvas)
-                        .stroke(egui::Stroke::new(1.0, skin.card_stroke))
-                        .show(ui, |ui| {
-                            egui::ScrollArea::vertical()
-                                .id_salt("chat_prompt_preview")
-                                .max_height(130.0)
-                                .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(&self.last_prompt)
-                                            .monospace()
-                                            .size(11.0)
-                                            .color(skin.muted),
-                                    );
-                                });
-                        });
+                    skin_card(ui, skin, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("chat_prompt_preview")
+                            .max_height(130.0)
+                            .show(ui, |ui| {
+                                ui.label(
+                                    RichText::new(&self.last_prompt)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(skin.text_secondary),
+                                );
+                            });
+                    });
                 }
 
                 ui.separator();
@@ -274,7 +271,7 @@ impl ChatDock {
                         if self.messages.is_empty() {
                             ui.label(
                                 RichText::new("Ask about your studio, prosody, or Gemini 4 Live:")
-                                    .color(skin.muted)
+                                    .color(skin.text_secondary)
                                     .size(13.0),
                             );
                             ui.add_space(4.0);
@@ -292,18 +289,18 @@ impl ChatDock {
                         for msg in &self.messages {
                             let mine = msg.role == "user";
                             let fill = if mine {
-                                skin.accent.gamma_multiply(0.14)
+                                skin.accent_a.gamma_multiply(0.14)
                             } else {
-                                skin.card
+                                skin.card_fill
                             };
                             egui::Frame::group(ui.style())
                                 .fill(fill)
-                                .stroke(egui::Stroke::new(1.0, skin.card_stroke))
+                                .stroke(egui::Stroke::new(1.0, skin.card_border))
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
                                         let who = if mine { "YOU" } else { "ASSISTANT" };
-                                        let col = if mine { skin.secondary } else { skin.accent };
+                                        let col = if mine { skin.accent_b } else { skin.accent_a };
                                         ui.strong(RichText::new(who).color(col).size(11.5));
                                         if !mine {
                                             ui.with_layout(
@@ -319,7 +316,7 @@ impl ChatDock {
                                             );
                                         }
                                     });
-                                    ui.label(RichText::new(&msg.content).color(skin.text));
+                                    ui.label(RichText::new(&msg.content).color(skin.text_primary));
                                 });
                             ui.add_space(4.0);
                         }
@@ -327,7 +324,7 @@ impl ChatDock {
                         if self.busy() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
-                                ui.label(RichText::new("Thinking...").color(skin.muted));
+                                ui.label(RichText::new("Thinking...").color(skin.text_secondary));
                                 if ui.small_button("Cancel").clicked() {
                                     self.rx = None;
                                 }
@@ -336,10 +333,10 @@ impl ChatDock {
 
                         if let Some(err) = self.error.clone() {
                             egui::Frame::group(ui.style())
-                                .fill(skin.error.gamma_multiply(0.12))
-                                .stroke(egui::Stroke::new(1.0, skin.error))
+                                .fill(skin.accent_warn.gamma_multiply(0.12))
+                                .stroke(egui::Stroke::new(1.0, skin.accent_warn))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new(err).color(skin.error).size(12.5));
+                                    ui.label(RichText::new(err).color(skin.accent_warn).size(12.5));
                                     ui.horizontal(|ui| {
                                         if let Some(last) = self.last_user_msg.clone() {
                                             if ui.small_button("Retry").clicked() {

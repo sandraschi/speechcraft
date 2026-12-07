@@ -15,6 +15,7 @@ speechcraft-dsp = { path = "../speechcraft-dsp" }
 databasecraft-store.workspace = true
 databasecraft-core.workspace = true
 craft-ai-core.workspace = true
+craft-biz-ui.workspace = true
 eframe.workspace = true
 egui.workspace = true
 serde.workspace = true

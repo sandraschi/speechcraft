@@ -27,3 +27,4 @@ chrono = { version = "0.4", features = ["serde"] }
 databasecraft-store = { path = "../databasecraft/crates/databasecraft-store" }
 databasecraft-core = { path = "../databasecraft/crates/databasecraft-core" }
 craft-ai-core = { path = "../craft-ai/crates/craft-ai-core" }
+craft-biz-ui = { path = "../craft-biz/crates/craft-biz-ui", default-features = false }

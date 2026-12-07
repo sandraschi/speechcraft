@@ -9,12 +9,14 @@
 #![deny(clippy::todo)]
 
 mod chat_dock;
+mod help_center;
 mod live_ui;
 mod llm_ui;
 mod local_ui;
-mod skins;
 
 use clap::Parser;
+use craft_biz_ui::help::{Dialog as HelpDialog, HelpState};
+use craft_biz_ui::skins::{self, SkinId, SkinState};
 use databasecraft_store::DatabaseStore;
 use eframe::egui::{self, Color32, Vec2};
 use speechcraft_core::i18n::{self, AppLocale, I18nKey};
@@ -121,8 +123,10 @@ pub struct SpeechCraftApp {
     // Local sherpa-onnx listener tab
     pub local_listener: local_ui::LocalListenerPanel,
 
-    // Craft App Shell: full skinning, switchable bars, LLM settings, right chat dock
-    pub skin_idx: usize,
+    // Craft App Shell: standard craft-biz-ui skinning (Baroque Gold + 11 skins),
+    // switchable bars, LLM settings, right chat dock, and Craft Help Center
+    pub skin: SkinState,
+    pub help_state: HelpState,
     pub show_buttonbar: bool,
     pub show_left_sidebar: bool,
     pub show_chat_dock: bool,
@@ -273,7 +277,8 @@ impl SpeechCraftApp {
             new_paragraph_text: String::new(),
             gemini_live: live_ui::GeminiLivePanel::default(),
             local_listener: local_ui::LocalListenerPanel::default(),
-            skin_idx: 0,
+            skin: SkinState::load("speechcraft"),
+            help_state: HelpState::default(),
             show_buttonbar: true,
             show_left_sidebar: true,
             show_chat_dock: true,
@@ -413,18 +418,19 @@ impl SpeechCraftApp {
 
 impl eframe::App for SpeechCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // Full Craft Skinning (high-contrast dark & light skins)
-        let skin = skins::by_index(self.skin_idx);
-        self.is_dark_theme = skin.dark;
-        ui.ctx().set_visuals(skins::visuals(skin));
+        // Standard Craft Skinning via craft-biz-ui (Baroque Velvet & Gold + 11 skins)
+        self.skin.apply_to_ctx(ui.ctx());
+        let palette = self.skin.palette();
+        self.is_dark_theme = !palette.is_light;
 
-        // Craft keyboard shortcuts (Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock)
-        let (toggle_bar, toggle_side, toggle_chat) = ui.input(|i| {
+        // Craft keyboard shortcuts (Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock, F1 shortcuts)
+        let (toggle_bar, toggle_side, toggle_chat, open_shortcuts) = ui.input(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command;
             (
                 ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
                 ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
                 ctrl && i.key_pressed(egui::Key::J),
+                i.key_pressed(egui::Key::F1),
             )
         });
         if toggle_bar {
@@ -436,6 +442,9 @@ impl eframe::App for SpeechCraftApp {
         if toggle_chat {
             self.show_chat_dock = !self.show_chat_dock;
         }
+        if open_shortcuts {
+            self.help_state.open(HelpDialog::Shortcuts);
+        }
 
         // Global Scroll Wheel Zoom: Ctrl + Mouse Wheel adjusts interface scale factor
         let (scroll_delta, ctrl_pressed) =
@@ -445,8 +454,8 @@ impl eframe::App for SpeechCraftApp {
             ui.ctx().set_zoom_factor(self.ui_zoom);
         }
 
-        let cyan = skin.accent;
-        let gold = skin.secondary;
+        let cyan = palette.accent_a;
+        let gold = palette.accent_b;
         let loc = self.locale;
 
         let nav_items = [
@@ -522,10 +531,13 @@ impl eframe::App for SpeechCraftApp {
                     }
                     ui.separator();
                     ui.menu_button("Interface Skin", |ui| {
-                        for (idx, s) in skins::SKINS.iter().enumerate() {
-                            if ui.selectable_label(self.skin_idx == idx, s.name).clicked() {
-                                self.skin_idx = idx;
-                                self.status_msg = format!("Skin switched to {}", s.name);
+                        for id in SkinId::ALL {
+                            if ui
+                                .selectable_label(self.skin.skin == id, id.label())
+                                .clicked()
+                            {
+                                self.skin.select(id);
+                                self.status_msg = format!("Skin switched to {}", id.label());
                                 ui.close();
                             }
                         }
@@ -590,17 +602,14 @@ impl eframe::App for SpeechCraftApp {
                 });
 
                 ui.menu_button(i18n::t(I18nKey::Help, loc), |ui| {
-                    if ui.button("Help Center").clicked() {
+                    let mut open_inline = false;
+                    help_center::render_help_menu(ui, &mut self.help_state, &mut open_inline);
+                    if open_inline {
                         self.current_screen = StudioScreen::Help;
-                        ui.close();
-                    }
-                    if ui.button("About SpeechCraft").clicked() {
-                        self.show_about_dialog = true;
-                        ui.close();
                     }
                 });
 
-                // Right quick toggles: Chat Dock, Skin Picker, Sun/Moon, Locale, Port
+                // Right quick toggles: Locale, Standard Craft Skin Controls (with Baroque Gold + Sun/Moon), Bars, Port
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cur_loc = self.locale;
                     let loc_label = format!("{} {}", cur_loc.flag(), cur_loc.code().to_uppercase());
@@ -614,21 +623,7 @@ impl eframe::App for SpeechCraftApp {
                             }
                         });
 
-                    if skins::theme_toggle_button(ui, &mut self.skin_idx) {
-                        let s = skins::by_index(self.skin_idx);
-                        self.status_msg = format!("Skin switched to {}", s.name);
-                    }
-
-                    egui::ComboBox::from_id_salt("topbar_skin_selector")
-                        .selected_text(skin.name)
-                        .show_ui(ui, |ui| {
-                            for (idx, s) in skins::SKINS.iter().enumerate() {
-                                if ui.selectable_label(self.skin_idx == idx, s.name).clicked() {
-                                    self.skin_idx = idx;
-                                    self.status_msg = format!("Skin switched to {}", s.name);
-                                }
-                            }
-                        });
+                    skins::skin_toolbar_controls(ui, &mut self.skin);
 
                     if ui
                         .selectable_label(self.show_chat_dock, "Chat")
@@ -700,11 +695,12 @@ impl eframe::App for SpeechCraftApp {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let (wake_lbl, wake_col) =
                             if self.engine.wake_coordinator.config.is_listening {
-                                ("WAKE ACTIVE", skin.ok)
+                                ("WAKE ACTIVE", palette.accent_ok)
                             } else {
-                                ("DORMANT", skin.muted)
+                                ("DORMANT", palette.text_secondary)
                             };
                         ui.strong(egui::RichText::new(wake_lbl).color(wake_col).size(12.0));
+                        skins::status_led(ui, wake_col);
                     });
                 });
             });
@@ -717,17 +713,17 @@ impl eframe::App for SpeechCraftApp {
                     ui.label(
                         egui::RichText::new(&self.status_msg)
                             .size(12.0)
-                            .color(skin.muted),
+                            .color(palette.text_secondary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format!(
                                 "Skin: {}  |  Target: -16.0 LUFS",
-                                skin.name
+                                self.skin.skin.label()
                             ))
                             .monospace()
                             .size(11.0)
-                            .color(skin.muted),
+                            .color(palette.text_secondary),
                         );
                     });
                 });
@@ -749,7 +745,11 @@ impl eframe::App for SpeechCraftApp {
                         let active = self.current_screen == screen;
                         let btn = egui::Button::new(
                             egui::RichText::new(label)
-                                .color(if active { skin.text } else { skin.muted })
+                                .color(if active {
+                                    palette.text_primary
+                                } else {
+                                    palette.text_secondary
+                                })
                                 .strong(),
                         )
                         .min_size(Vec2::new(ui.available_width(), 28.0))
@@ -769,15 +769,15 @@ impl eframe::App for SpeechCraftApp {
                     ui.label(
                         egui::RichText::new(format!("Mic inputs: {}", self.input_devices.len()))
                             .size(12.0)
-                            .color(skin.muted),
+                            .color(palette.text_secondary),
                     );
                     ui.label(
                         egui::RichText::new(format!("Gemini Key: {}", self.gemini_live.key_source))
                             .size(12.0)
                             .color(if self.gemini_live.key_source == "missing" {
-                                skin.error
+                                palette.accent_warn
                             } else {
-                                skin.ok
+                                palette.accent_ok
                             }),
                     );
                     ui.label(
@@ -791,7 +791,7 @@ impl eframe::App for SpeechCraftApp {
                             }
                         ))
                         .size(11.5)
-                        .color(skin.muted),
+                        .color(palette.text_secondary),
                     );
                 });
         }
@@ -810,35 +810,62 @@ impl eframe::App for SpeechCraftApp {
                 self.engine.timeline.len(),
                 self.status_msg
             );
-            self.chat.render_panel(ui, skin, &self.llm, &live_summary);
+            self.chat
+                .render_panel(ui, &palette, &self.llm, &live_summary);
             if self.chat.open_llm_settings {
                 self.chat.open_llm_settings = false;
                 self.current_screen = StudioScreen::LlmAi;
             }
         }
 
-        // 6. CENTRAL STUDIO CANVAS
-        egui::CentralPanel::default().show(ui, |ui| match self.current_screen {
-            StudioScreen::Cockpit => self.render_cockpit(ui),
-            StudioScreen::GeminiLive => self.gemini_live.render(
+        // 6. CENTRAL STUDIO CANVAS (with standard craft-biz-ui backdrop: Baroque Damask, Sparkle, Starfield, etc.)
+        egui::CentralPanel::default().show(ui, |ui| {
+            let time_sec = ui.input(|i| i.time) as f32;
+            skins::paint_backdrop(
                 ui,
-                self.is_dark_theme,
-                &self.input_devices,
-                &mut self.status_msg,
-            ),
-            StudioScreen::LocalListener => self.local_listener.render(
-                ui,
-                self.is_dark_theme,
-                &self.input_devices,
-                &mut self.status_msg,
-            ),
-            StudioScreen::ProsodySculptor => self.render_prosody_sculptor(ui),
-            StudioScreen::SpokenTimeline => self.render_spoken_timeline(ui),
-            StudioScreen::VoiceBusVault => self.render_voice_bus_vault(ui),
-            StudioScreen::LlmAi => self.llm.render(ui, skin, &mut self.status_msg),
-            StudioScreen::Settings => self.render_settings(ui),
-            StudioScreen::Help => self.render_help(ui),
+                &palette,
+                self.skin.backdrop,
+                time_sec,
+                self.live_rms,
+                self.skin.backdrop_intensity,
+            );
+            if self.skin.animate_backdrop && self.skin.backdrop.animated() {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            match self.current_screen {
+                StudioScreen::Cockpit => self.render_cockpit(ui),
+                StudioScreen::GeminiLive => self.gemini_live.render(
+                    ui,
+                    self.is_dark_theme,
+                    &self.input_devices,
+                    &mut self.status_msg,
+                ),
+                StudioScreen::LocalListener => self.local_listener.render(
+                    ui,
+                    self.is_dark_theme,
+                    &self.input_devices,
+                    &mut self.status_msg,
+                ),
+                StudioScreen::ProsodySculptor => self.render_prosody_sculptor(ui),
+                StudioScreen::SpokenTimeline => self.render_spoken_timeline(ui),
+                StudioScreen::VoiceBusVault => self.render_voice_bus_vault(ui),
+                StudioScreen::LlmAi => self.llm.render(ui, &palette, &mut self.status_msg),
+                StudioScreen::Settings => self.render_settings(ui),
+                StudioScreen::Help => {
+                    help_center::render_inline_page(ui, &mut self.help_state, &palette);
+                }
+            }
         });
+
+        // 7. MODAL CRAFT HELP DIALOGS (Shortcuts, Docs, Licenses, About)
+        help_center::show_dialogs(
+            ui.ctx(),
+            &mut self.help_state,
+            self.locale == AppLocale::De,
+            self.is_dark_theme,
+            self.ui_zoom,
+        );
     }
 }
 
@@ -1912,7 +1939,7 @@ impl SpeechCraftApp {
                     ui.add(egui::Slider::new(&mut self.ui_zoom, 0.75..=2.25));
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("💾 Save Settings").clicked() {
+                    if ui.button("Save Settings").clicked() {
                         self.save_settings();
                     }
                     ui.label(
@@ -1924,8 +1951,12 @@ impl SpeechCraftApp {
                     );
                 });
             });
+        ui.add_space(8.0);
+        // Full Craft Skinning Card (Baroque Velvet & Gold, 11 palettes, 5 decorations, 7 backdrops)
+        skins::skin_settings_card(ui, &mut self.skin);
     }
 
+    #[allow(dead_code)]
     fn render_help(&mut self, ui: &mut egui::Ui) {
         let cyan = Color32::from_rgb(56, 189, 248);
         let gold = Color32::from_rgb(245, 158, 11);
@@ -2092,7 +2123,7 @@ fn main() -> eframe::Result<()> {
         "SpeechCraft",
         options,
         Box::new(|cc| {
-            skins::bump_type(&cc.egui_ctx);
+            craft_biz_ui::theme::install_fonts(&cc.egui_ctx);
             Ok(Box::new(app))
         }),
     )
@@ -2124,13 +2155,16 @@ mod tests {
         app.ui_zoom = 1.25;
         assert_eq!(app.ui_zoom, 1.25);
 
-        // Test switchable bars + full skinning
+        // Test switchable bars + standard craft-biz-ui skinning (including Baroque Gold)
         assert!(app.show_buttonbar && app.show_left_sidebar && app.show_chat_dock);
         app.show_buttonbar = false;
         app.show_left_sidebar = false;
         app.show_chat_dock = false;
         assert!(!app.show_buttonbar && !app.show_left_sidebar && !app.show_chat_dock);
-        assert_eq!(skins::SKINS.len(), 5);
-        assert_eq!(skins::index_by_id("paper_ink"), 4);
+        app.skin.app.clear();
+        app.skin.select(SkinId::BaroqueGold);
+        assert_eq!(app.skin.skin, SkinId::BaroqueGold);
+        assert_eq!(SkinId::ALL.len(), 11);
+        assert!(!help_center::HELP_MD.is_empty());
     }
 }
