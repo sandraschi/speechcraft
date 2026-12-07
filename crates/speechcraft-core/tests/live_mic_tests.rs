@@ -93,3 +93,27 @@ fn auto_skips_devices_that_hung_before() {
     let c = auto_candidates(&n, Some("Microphone (NVIDIA Broadcast)"), &none);
     assert_eq!(c, names(&["Microphone (NVIDIA Broadcast)"]));
 }
+
+#[test]
+fn virtual_mixer_inputs_count_as_loopback_in_any_case() {
+    for n in [
+        "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)",
+        "VOICEMEETER Aux Output",
+        "Hi-Fi Output (vb-audio Hi-Fi Cable)",
+    ] {
+        assert!(is_loopback(n), "{n}");
+    }
+    let n = names(&[
+        "VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)",
+        "Microphone (USB Mic)",
+    ]);
+    assert_eq!(
+        auto_candidates(
+            &n,
+            Some("VoiceMeeter Output (VB-Audio VoiceMeeter VAIO)"),
+            &|_| false
+        ),
+        Vec::<String>::new(),
+        "a virtual mixer default is never picked by itself"
+    );
+}

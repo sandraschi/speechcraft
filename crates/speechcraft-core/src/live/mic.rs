@@ -13,15 +13,18 @@ pub const MIC_ENV: &str = "SPEECHCRAFT_LIVE_MIC";
 
 /// Inputs that record what the computer plays, not a person: picking one by
 /// default would feed his own voice and the organ back to him.
-const LOOPBACK: [&str; 5] = [
+const LOOPBACK: [&str; 7] = [
     "stereo mix",
     "stereomix",
     "cable",
     "what u hear",
     "loopback",
+    "voicemeeter",
+    "vb-audio",
 ];
 
-/// True for loopback inputs ("Stereo Mix", "CABLE Output", ...).
+/// True for loopback and virtual mixer inputs ("Stereo Mix", "CABLE Output",
+/// "VoiceMeeter Output", ...), case ignored.
 pub fn is_loopback(name: &str) -> bool {
     let n = name.to_lowercase();
     LOOPBACK.iter().any(|l| n.contains(l))
