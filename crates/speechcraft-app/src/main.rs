@@ -8,8 +8,11 @@
 #![deny(clippy::unimplemented)]
 #![deny(clippy::todo)]
 
+mod chat_dock;
 mod live_ui;
+mod llm_ui;
 mod local_ui;
+mod skins;
 
 use clap::Parser;
 use databasecraft_store::DatabaseStore;
@@ -40,6 +43,7 @@ pub enum StudioScreen {
     ProsodySculptor,
     SpokenTimeline,
     VoiceBusVault,
+    LlmAi,
     Settings,
     Help,
 }
@@ -116,6 +120,15 @@ pub struct SpeechCraftApp {
 
     // Local sherpa-onnx listener tab
     pub local_listener: local_ui::LocalListenerPanel,
+
+    // Craft App Shell: full skinning, switchable bars, LLM settings, right chat dock
+    pub skin_idx: usize,
+    pub show_buttonbar: bool,
+    pub show_left_sidebar: bool,
+    pub show_chat_dock: bool,
+    pub show_status_bar: bool,
+    pub llm: llm_ui::LlmSettingsPanel,
+    pub chat: chat_dock::ChatDock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,6 +273,13 @@ impl SpeechCraftApp {
             new_paragraph_text: String::new(),
             gemini_live: live_ui::GeminiLivePanel::default(),
             local_listener: local_ui::LocalListenerPanel::default(),
+            skin_idx: 0,
+            show_buttonbar: true,
+            show_left_sidebar: true,
+            show_chat_dock: true,
+            show_status_bar: true,
+            llm: llm_ui::LlmSettingsPanel::default(),
+            chat: chat_dock::ChatDock::default(),
         })
     }
 
@@ -393,59 +413,28 @@ impl SpeechCraftApp {
 
 impl eframe::App for SpeechCraftApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // High-Contrast Obsidian Theme
-        if self.is_dark_theme {
-            let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = Color32::from_rgb(10, 15, 29); // Deep Obsidian Slate
-            visuals.window_fill = Color32::from_rgb(13, 20, 36);
-            visuals.extreme_bg_color = Color32::from_rgb(6, 10, 20);
-            let ink = Color32::from_rgb(242, 246, 252);
-            visuals.override_text_color = Some(ink);
-            visuals.weak_text_color = Some(Color32::from_rgb(203, 213, 225));
+        // Full Craft Skinning (high-contrast dark & light skins)
+        let skin = skins::by_index(self.skin_idx);
+        self.is_dark_theme = skin.dark;
+        ui.ctx().set_visuals(skins::visuals(skin));
 
-            // High-contrast non-interactive background and crisp text
-            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(15, 23, 42);
-            visuals.widgets.noninteractive.bg_stroke =
-                egui::Stroke::new(1.0, Color32::from_rgb(45, 60, 85));
-            visuals.widgets.noninteractive.fg_stroke =
-                egui::Stroke::new(1.0, Color32::from_rgb(248, 250, 252));
-
-            // Vibrant interactive widget states
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(19, 29, 49);
-            visuals.widgets.inactive.bg_stroke =
-                egui::Stroke::new(1.0, Color32::from_rgb(56, 189, 248)); // Electric cyan
-            visuals.widgets.inactive.fg_stroke =
-                egui::Stroke::new(1.0, Color32::from_rgb(241, 245, 249));
-
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(29, 45, 75);
-            visuals.widgets.hovered.bg_stroke =
-                egui::Stroke::new(1.5, Color32::from_rgb(56, 189, 248));
-            visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
-
-            visuals.widgets.active.bg_fill = Color32::from_rgb(2, 132, 199);
-            visuals.widgets.active.bg_stroke =
-                egui::Stroke::new(1.5, Color32::from_rgb(245, 158, 11)); // Amber highlight
-            visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, Color32::WHITE);
-
-            visuals.selection.bg_fill = Color32::from_rgb(14, 116, 144);
-            visuals.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(56, 189, 248));
-            ui.ctx().set_visuals(visuals);
-        } else {
-            let mut visuals = egui::Visuals::light();
-            let ink = Color32::BLACK;
-            visuals.override_text_color = Some(ink);
-            visuals.weak_text_color = Some(ink);
-            visuals.panel_fill = Color32::WHITE;
-            visuals.window_fill = Color32::WHITE;
-            visuals.extreme_bg_color = Color32::WHITE;
-            visuals.faint_bg_color = Color32::WHITE;
-            visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, ink);
-            visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, ink);
-            visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.5, ink);
-            visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, ink);
-            visuals.widgets.noninteractive.bg_stroke =
-                egui::Stroke::new(1.0, Color32::from_rgb(203, 213, 225));
-            ui.ctx().set_visuals(visuals);
+        // Craft keyboard shortcuts (Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock)
+        let (toggle_bar, toggle_side, toggle_chat) = ui.input(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command;
+            (
+                ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::B),
+                ctrl && i.modifiers.shift && i.key_pressed(egui::Key::B),
+                ctrl && i.key_pressed(egui::Key::J),
+            )
+        });
+        if toggle_bar {
+            self.show_buttonbar = !self.show_buttonbar;
+        }
+        if toggle_side {
+            self.show_left_sidebar = !self.show_left_sidebar;
+        }
+        if toggle_chat {
+            self.show_chat_dock = !self.show_chat_dock;
         }
 
         // Global Scroll Wheel Zoom: Ctrl + Mouse Wheel adjusts interface scale factor
@@ -456,11 +445,32 @@ impl eframe::App for SpeechCraftApp {
             ui.ctx().set_zoom_factor(self.ui_zoom);
         }
 
-        let cyan = Color32::from_rgb(56, 189, 248);
-        let gold = Color32::from_rgb(245, 158, 11);
+        let cyan = skin.accent;
+        let gold = skin.secondary;
         let loc = self.locale;
 
-        // 1. TOP MENU BAR
+        let nav_items = [
+            (StudioScreen::Cockpit, i18n::t(I18nKey::Cockpit, loc)),
+            (StudioScreen::GeminiLive, "Gemini 4 Live"),
+            (StudioScreen::LocalListener, "Local Listener"),
+            (
+                StudioScreen::ProsodySculptor,
+                i18n::t(I18nKey::ProsodySculptor, loc),
+            ),
+            (
+                StudioScreen::SpokenTimeline,
+                i18n::t(I18nKey::SpokenTimeline, loc),
+            ),
+            (
+                StudioScreen::VoiceBusVault,
+                i18n::t(I18nKey::VoiceprintVault, loc),
+            ),
+            (StudioScreen::LlmAi, "LLM & AI"),
+            (StudioScreen::Settings, "Settings"),
+            (StudioScreen::Help, "Help"),
+        ];
+
+        // 1. TOP MENU BAR (Craft Menu Bar Standard)
         egui::Panel::top("desktop_menu_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.menu_button(i18n::t(I18nKey::File, loc), |ui| {
@@ -472,40 +482,81 @@ impl eframe::App for SpeechCraftApp {
                             "Broadcast master (-16 LUFS) exported to disk".to_string();
                         ui.close();
                     }
+                    if ui.button("Save Settings").clicked() {
+                        self.save_settings();
+                        ui.close();
+                    }
                     ui.separator();
                     if ui.button("Exit").clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
 
+                ui.menu_button("View", |ui| {
+                    if ui
+                        .checkbox(&mut self.show_buttonbar, "Show Buttonbar (Ctrl+B)")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.show_left_sidebar,
+                            "Show Left Sidebar (Ctrl+Shift+B)",
+                        )
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    if ui
+                        .checkbox(&mut self.show_chat_dock, "Show Right Chat Dock (Ctrl+J)")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    if ui
+                        .checkbox(&mut self.show_status_bar, "Show Status Bar")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    ui.separator();
+                    ui.menu_button("Interface Skin", |ui| {
+                        for (idx, s) in skins::SKINS.iter().enumerate() {
+                            if ui.selectable_label(self.skin_idx == idx, s.name).clicked() {
+                                self.skin_idx = idx;
+                                self.status_msg = format!("Skin switched to {}", s.name);
+                                ui.close();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if ui.button("Zoom In").clicked() {
+                        self.ui_zoom = (self.ui_zoom + 0.1).clamp(0.75, 2.25);
+                        ui.ctx().set_zoom_factor(self.ui_zoom);
+                        ui.close();
+                    }
+                    if ui.button("Zoom Out").clicked() {
+                        self.ui_zoom = (self.ui_zoom - 0.1).clamp(0.75, 2.25);
+                        ui.ctx().set_zoom_factor(self.ui_zoom);
+                        ui.close();
+                    }
+                    if ui.button("Reset Zoom (100%)").clicked() {
+                        self.ui_zoom = 1.0;
+                        ui.ctx().set_zoom_factor(1.0);
+                        ui.close();
+                    }
+                });
+
                 ui.menu_button(i18n::t(I18nKey::Studio, loc), |ui| {
-                    if ui
-                        .button(format!("🎙️ {}", i18n::t(I18nKey::Cockpit, loc)))
-                        .clicked()
-                    {
-                        self.current_screen = StudioScreen::Cockpit;
-                        ui.close();
-                    }
-                    if ui
-                        .button(format!("🎛️ {}", i18n::t(I18nKey::ProsodySculptor, loc)))
-                        .clicked()
-                    {
-                        self.current_screen = StudioScreen::ProsodySculptor;
-                        ui.close();
-                    }
-                    if ui
-                        .button(format!("📜 {}", i18n::t(I18nKey::SpokenTimeline, loc)))
-                        .clicked()
-                    {
-                        self.current_screen = StudioScreen::SpokenTimeline;
-                        ui.close();
-                    }
-                    if ui
-                        .button(format!("🔒 {}", i18n::t(I18nKey::VoiceprintVault, loc)))
-                        .clicked()
-                    {
-                        self.current_screen = StudioScreen::VoiceBusVault;
-                        ui.close();
+                    for (screen, label) in nav_items {
+                        if ui
+                            .selectable_label(self.current_screen == screen, label)
+                            .clicked()
+                        {
+                            self.current_screen = screen;
+                            ui.close();
+                        }
                     }
                 });
 
@@ -524,29 +575,32 @@ impl eframe::App for SpeechCraftApp {
                     }
                 });
 
-                ui.menu_button(i18n::t(I18nKey::Security, loc), |ui| {
-                    if self.is_authenticated {
-                        ui.label(format!("Operator: {}", self.auth_username));
-                        if ui.button("Sign Out").clicked() {
-                            self.is_authenticated = false;
-                            self.status_msg = "Signed out".to_string();
-                            ui.close();
-                        }
-                    } else if ui.button("Authenticate Voice Biometrics...").clicked() {
-                        self.is_authenticated = true;
-                        self.status_msg = "Authenticated as Sovereign Voice Operator".to_string();
+                ui.menu_button("Window", |ui| {
+                    if ui.button("Reset Panel Layout").clicked() {
+                        self.show_buttonbar = true;
+                        self.show_left_sidebar = true;
+                        self.show_chat_dock = true;
+                        self.show_status_bar = true;
                         ui.close();
                     }
+                    ui.separator();
+                    let _ = ui.checkbox(&mut self.show_buttonbar, "Buttonbar");
+                    let _ = ui.checkbox(&mut self.show_left_sidebar, "Left Sidebar");
+                    let _ = ui.checkbox(&mut self.show_chat_dock, "Right Chat Dock");
                 });
 
                 ui.menu_button(i18n::t(I18nKey::Help, loc), |ui| {
+                    if ui.button("Help Center").clicked() {
+                        self.current_screen = StudioScreen::Help;
+                        ui.close();
+                    }
                     if ui.button("About SpeechCraft").clicked() {
                         self.show_about_dialog = true;
                         ui.close();
                     }
                 });
 
-                // Right quick toggles: Locale, Theme, Auth, Port
+                // Right quick toggles: Chat Dock, Skin Picker, Sun/Moon, Locale, Port
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let cur_loc = self.locale;
                     let loc_label = format!("{} {}", cur_loc.flag(), cur_loc.code().to_uppercase());
@@ -560,22 +614,42 @@ impl eframe::App for SpeechCraftApp {
                             }
                         });
 
-                    let theme_icon = if self.is_dark_theme {
-                        "☀ Light"
-                    } else {
-                        "🌙 Dark"
-                    };
-                    if ui.button(theme_icon).clicked() {
-                        self.is_dark_theme = !self.is_dark_theme;
+                    if skins::theme_toggle_button(ui, &mut self.skin_idx) {
+                        let s = skins::by_index(self.skin_idx);
+                        self.status_msg = format!("Skin switched to {}", s.name);
                     }
 
-                    let auth_badge = if self.is_authenticated {
-                        i18n::t(I18nKey::Authenticated, loc)
-                    } else {
-                        i18n::t(I18nKey::Guest, loc)
-                    };
-                    if ui.button(auth_badge).clicked() {
-                        self.is_authenticated = !self.is_authenticated;
+                    egui::ComboBox::from_id_salt("topbar_skin_selector")
+                        .selected_text(skin.name)
+                        .show_ui(ui, |ui| {
+                            for (idx, s) in skins::SKINS.iter().enumerate() {
+                                if ui.selectable_label(self.skin_idx == idx, s.name).clicked() {
+                                    self.skin_idx = idx;
+                                    self.status_msg = format!("Skin switched to {}", s.name);
+                                }
+                            }
+                        });
+
+                    if ui
+                        .selectable_label(self.show_chat_dock, "Chat")
+                        .on_hover_text("Toggle Right Chat Dock (Ctrl+J)")
+                        .clicked()
+                    {
+                        self.show_chat_dock = !self.show_chat_dock;
+                    }
+                    if ui
+                        .selectable_label(self.show_left_sidebar, "Sidebar")
+                        .on_hover_text("Toggle Left Sidebar (Ctrl+Shift+B)")
+                        .clicked()
+                    {
+                        self.show_left_sidebar = !self.show_left_sidebar;
+                    }
+                    if ui
+                        .selectable_label(self.show_buttonbar, "Bar")
+                        .on_hover_text("Toggle Buttonbar (Ctrl+B)")
+                        .clicked()
+                    {
+                        self.show_buttonbar = !self.show_buttonbar;
                     }
 
                     ui.label(
@@ -588,114 +662,162 @@ impl eframe::App for SpeechCraftApp {
             });
         });
 
-        // 2. SUB-BAR: Studio Screen Tabs & Acoustic Telemetry + Interactive Zoom Controls
-        egui::Panel::top("sub_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(
-                    egui::RichText::new("⚡ SPEECHCRAFT STUDIO")
-                        .color(cyan)
-                        .size(16.0),
-                );
-                ui.separator();
+        // 2. SWITCHABLE BUTTONBAR (Ctrl+B)
+        if self.show_buttonbar {
+            egui::Panel::top("sub_bar").show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(egui::RichText::new("SPEECHCRAFT").color(cyan).size(15.5));
+                    ui.separator();
 
-                for (screen, label) in [
-                    (StudioScreen::Cockpit, i18n::t(I18nKey::Cockpit, loc)),
-                    (StudioScreen::GeminiLive, "Gemini 4 Live"),
-                    (StudioScreen::LocalListener, "Local Listener"),
-                    (
-                        StudioScreen::ProsodySculptor,
-                        i18n::t(I18nKey::ProsodySculptor, loc),
-                    ),
-                    (
-                        StudioScreen::SpokenTimeline,
-                        i18n::t(I18nKey::SpokenTimeline, loc),
-                    ),
-                    (
-                        StudioScreen::VoiceBusVault,
-                        i18n::t(I18nKey::VoiceprintVault, loc),
-                    ),
-                    (StudioScreen::Settings, "⚙ Settings"),
-                    (StudioScreen::Help, "❓ Help"),
-                ] {
+                    for (screen, label) in nav_items {
+                        if ui
+                            .selectable_label(self.current_screen == screen, label)
+                            .clicked()
+                        {
+                            self.current_screen = screen;
+                        }
+                    }
+
+                    ui.separator();
+                    let zoom_pct = (self.ui_zoom * 100.0).round() as i32;
+                    if ui.small_button("-").on_hover_text("Zoom Out").clicked() {
+                        self.ui_zoom = (self.ui_zoom - 0.1).clamp(0.75, 2.25);
+                        ui.ctx().set_zoom_factor(self.ui_zoom);
+                    }
                     if ui
-                        .selectable_label(self.current_screen == screen, label)
+                        .small_button(format!("{zoom_pct}%"))
+                        .on_hover_text("Reset Zoom to 100%")
                         .clicked()
                     {
-                        self.current_screen = screen;
+                        self.ui_zoom = 1.0;
+                        ui.ctx().set_zoom_factor(1.0);
                     }
-                }
+                    if ui.small_button("+").on_hover_text("Zoom In").clicked() {
+                        self.ui_zoom = (self.ui_zoom + 0.1).clamp(0.75, 2.25);
+                        ui.ctx().set_zoom_factor(self.ui_zoom);
+                    }
 
-                ui.separator();
-                // Interactive Zoom Controls (Scroll Wheel / Buttons)
-                let zoom_pct = (self.ui_zoom * 100.0).round() as i32;
-                ui.label(
-                    egui::RichText::new(format!(
-                        "🔍 {}: {zoom_pct}%",
-                        i18n::t(I18nKey::ZoomLabel, loc)
-                    ))
-                    .color(cyan),
-                );
-                if ui
-                    .small_button("➖")
-                    .on_hover_text("Zoom Out (or Ctrl + Scroll Down)")
-                    .clicked()
-                {
-                    self.ui_zoom = (self.ui_zoom - 0.1).clamp(0.75, 2.25);
-                    ui.ctx().set_zoom_factor(self.ui_zoom);
-                }
-                if ui
-                    .small_button("100%")
-                    .on_hover_text("Reset Zoom to 100%")
-                    .clicked()
-                {
-                    self.ui_zoom = 1.0;
-                    ui.ctx().set_zoom_factor(1.0);
-                }
-                if ui
-                    .small_button("➕")
-                    .on_hover_text("Zoom In (or Ctrl + Scroll Up)")
-                    .clicked()
-                {
-                    self.ui_zoom = (self.ui_zoom + 0.1).clamp(0.75, 2.25);
-                    ui.ctx().set_zoom_factor(self.ui_zoom);
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let wake_state_label = if self.engine.wake_coordinator.config.is_listening {
-                        "🟢 WAKE ACTIVE"
-                    } else {
-                        "⚪ DORMANT"
-                    };
-                    ui.label(egui::RichText::new(wake_state_label).strong().color(
-                        if self.engine.wake_coordinator.config.is_listening {
-                            Color32::from_rgb(34, 197, 94)
-                        } else {
-                            Color32::GRAY
-                        },
-                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (wake_lbl, wake_col) =
+                            if self.engine.wake_coordinator.config.is_listening {
+                                ("WAKE ACTIVE", skin.ok)
+                            } else {
+                                ("DORMANT", skin.muted)
+                            };
+                        ui.strong(egui::RichText::new(wake_lbl).color(wake_col).size(12.0));
+                    });
                 });
             });
-        });
+        }
 
         // 3. STATUS FOOTER
-        egui::Panel::bottom("status_footer").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(&self.status_msg)
-                        .size(12.0)
-                        .color(Color32::from_rgb(148, 163, 184)),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if self.show_status_bar {
+            egui::Panel::bottom("status_footer").show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("Target: -16.0 LUFS Broadcast Standard")
-                            .monospace()
-                            .size(11.0),
+                        egui::RichText::new(&self.status_msg)
+                            .size(12.0)
+                            .color(skin.muted),
                     );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Skin: {}  |  Target: -16.0 LUFS",
+                                skin.name
+                            ))
+                            .monospace()
+                            .size(11.0)
+                            .color(skin.muted),
+                        );
+                    });
                 });
             });
-        });
+        }
 
-        // 4. CENTRAL STUDIO CANVAS
+        // 4. SWITCHABLE LEFT SIDEBAR (Ctrl+Shift+B)
+        if self.show_left_sidebar {
+            egui::Panel::left("left_sidebar")
+                .default_size(196.0)
+                .min_size(150.0)
+                .max_size(280.0)
+                .resizable(true)
+                .show(ui, |ui| {
+                    ui.add_space(6.0);
+                    ui.strong(egui::RichText::new("NAVIGATION").color(cyan).size(12.0));
+                    ui.separator();
+                    for (screen, label) in nav_items {
+                        let active = self.current_screen == screen;
+                        let btn = egui::Button::new(
+                            egui::RichText::new(label)
+                                .color(if active { skin.text } else { skin.muted })
+                                .strong(),
+                        )
+                        .min_size(Vec2::new(ui.available_width(), 28.0))
+                        .selected(active);
+                        if ui.add(btn).clicked() {
+                            self.current_screen = screen;
+                        }
+                    }
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.strong(
+                        egui::RichText::new("STUDIO TELEMETRY")
+                            .color(gold)
+                            .size(11.5),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Mic inputs: {}", self.input_devices.len()))
+                            .size(12.0)
+                            .color(skin.muted),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!("Gemini Key: {}", self.gemini_live.key_source))
+                            .size(12.0)
+                            .color(if self.gemini_live.key_source == "missing" {
+                                skin.error
+                            } else {
+                                skin.ok
+                            }),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "LLM: {} / {}",
+                            self.llm.config.provider,
+                            if self.llm.config.model.is_empty() {
+                                "<unset>"
+                            } else {
+                                &self.llm.config.model
+                            }
+                        ))
+                        .size(11.5)
+                        .color(skin.muted),
+                    );
+                });
+        }
+
+        // 5. SWITCHABLE RIGHT ENHANCED CHAT DOCK (Ctrl+J)
+        if self.show_chat_dock {
+            let live_summary = format!(
+                "Screen: {:?}\nMic capturing: {}\nInput devices: {}\nGemini key source: {}\nGemini Live state: {}\nLLM: {} / {}\nTimeline items: {}\nStatus: {}",
+                self.current_screen,
+                self.is_capturing_mic,
+                self.input_devices.len(),
+                self.gemini_live.key_source,
+                self.gemini_live.live_state,
+                self.llm.config.provider,
+                self.llm.config.model,
+                self.engine.timeline.len(),
+                self.status_msg
+            );
+            self.chat.render_panel(ui, skin, &self.llm, &live_summary);
+            if self.chat.open_llm_settings {
+                self.chat.open_llm_settings = false;
+                self.current_screen = StudioScreen::LlmAi;
+            }
+        }
+
+        // 6. CENTRAL STUDIO CANVAS
         egui::CentralPanel::default().show(ui, |ui| match self.current_screen {
             StudioScreen::Cockpit => self.render_cockpit(ui),
             StudioScreen::GeminiLive => self.gemini_live.render(
@@ -713,6 +835,7 @@ impl eframe::App for SpeechCraftApp {
             StudioScreen::ProsodySculptor => self.render_prosody_sculptor(ui),
             StudioScreen::SpokenTimeline => self.render_spoken_timeline(ui),
             StudioScreen::VoiceBusVault => self.render_voice_bus_vault(ui),
+            StudioScreen::LlmAi => self.llm.render(ui, skin, &mut self.status_msg),
             StudioScreen::Settings => self.render_settings(ui),
             StudioScreen::Help => self.render_help(ui),
         });
@@ -1960,12 +2083,19 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("SpeechCraft v{APP_VERSION} Sovereign Studio"))
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([960.0, 600.0]),
+            .with_inner_size([1440.0, 860.0])
+            .with_min_inner_size([1024.0, 640.0]),
         ..Default::default()
     };
 
-    eframe::run_native("SpeechCraft", options, Box::new(|_cc| Ok(Box::new(app))))
+    eframe::run_native(
+        "SpeechCraft",
+        options,
+        Box::new(|cc| {
+            skins::bump_type(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -1993,5 +2123,14 @@ mod tests {
         // Test zoom adjustment
         app.ui_zoom = 1.25;
         assert_eq!(app.ui_zoom, 1.25);
+
+        // Test switchable bars + full skinning
+        assert!(app.show_buttonbar && app.show_left_sidebar && app.show_chat_dock);
+        app.show_buttonbar = false;
+        app.show_left_sidebar = false;
+        app.show_chat_dock = false;
+        assert!(!app.show_buttonbar && !app.show_left_sidebar && !app.show_chat_dock);
+        assert_eq!(skins::SKINS.len(), 5);
+        assert_eq!(skins::index_by_id("paper_ink"), 4);
     }
 }
