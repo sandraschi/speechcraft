@@ -32,6 +32,8 @@ struct Rec {
     flushes: usize,
     /// Microphone chunks waiting to be read; tests push into it.
     mic: VecDeque<Vec<i16>>,
+    /// A device failure the fake reports (tests inject it).
+    failure: Option<AudioFailure>,
 }
 
 /// Microphone chunks come from `Rec::mic` (empty by default); records play/flush.
@@ -63,6 +65,9 @@ impl AudioIo for NullAudio {
     }
     fn queued_ms(&self) -> u64 {
         0
+    }
+    fn failed(&self) -> Option<AudioFailure> {
+        self.rec.lock().expect("rec").failure.clone()
     }
 }
 
@@ -809,6 +814,41 @@ fn endless_reconnects_end_the_session_as_connection_lost() {
     };
     assert!(err < ended);
     assert_eq!(events[ended].data["reason"], "connection_lost");
+}
+
+#[test]
+fn a_lost_device_ends_the_session_with_its_reason() {
+    for (reason, message) in [
+        ("mic", "Mikrofon getrennt"),
+        ("speaker", "Lautsprecher getrennt"),
+    ] {
+        let ep = fake_live(1, move |_, mut ws| {
+            handshake(&mut ws);
+            drain(&mut ws);
+        });
+        let m = Manager::new();
+        let (audio, rec) = NullAudio::boxed();
+        m.start(req("organcraft", ep, 1, &[]), audio)
+            .expect("start");
+        assert!(wait_until(|| has_event(&m, "state", |_| true)));
+        rec.lock().expect("rec").failure = Some(AudioFailure {
+            reason,
+            message: message.into(),
+        });
+        assert!(wait_until(|| m.status()["active"] == false), "{reason}");
+        let (events, _) = m.events(0);
+        let err = events
+            .iter()
+            .position(|e| e.kind == "error" && e.data["message"] == message);
+        let ended = events
+            .iter()
+            .position(|e| e.kind == "session" && e.data["event"] == "ended");
+        let (Some(err), Some(ended)) = (err, ended) else {
+            panic!("missing error or ended: {events:?}");
+        };
+        assert!(err < ended);
+        assert_eq!(events[ended].data["reason"], reason);
+    }
 }
 
 #[test]

@@ -359,6 +359,12 @@ impl Worker {
                         return "app_gone";
                     }
                 }
+                // A microphone or speaker that died mid-session (unplugged,
+                // driver error) ends it instead of going on deaf or mute.
+                if let Some(f) = self.audio.failed() {
+                    s.log.push("error", json!({ "message": f.message }));
+                    return f.reason;
+                }
                 if let Some(mode) = s.audio_mode {
                     self.gate.mode = mode;
                 }

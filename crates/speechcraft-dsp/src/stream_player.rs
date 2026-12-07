@@ -9,6 +9,7 @@ use crate::player::resample_linear;
 use crate::SynthError;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -72,6 +73,8 @@ fn lock(q: &Mutex<PlayQueue>) -> MutexGuard<'_, PlayQueue> {
 /// thread (a `Stream` is not `Send` on every platform), so `StreamPlayer` itself is `Send`.
 pub struct StreamPlayer {
     queue: Arc<Mutex<PlayQueue>>,
+    /// Set by the stream's error callback (device unplugged, driver error).
+    failed: Arc<AtomicBool>,
     shutdown: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -79,12 +82,14 @@ pub struct StreamPlayer {
 impl StreamPlayer {
     /// Open the default output device with its default config and start playing the queue.
     pub fn open() -> Result<Self, SynthError> {
+        let failed = Arc::new(AtomicBool::new(false));
+        let cb_failed = Arc::clone(&failed);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<Arc<Mutex<PlayQueue>>, SynthError>>();
         let (shutdown_tx, shutdown_rx) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new()
             .name("speechcraft-stream-player".into())
             .spawn(move || {
-                let built = Self::build_stream();
+                let built = Self::build_stream(cb_failed);
                 match built {
                     Ok((stream, queue)) => {
                         let _ = ready_tx.send(Ok(queue));
@@ -103,12 +108,15 @@ impl StreamPlayer {
             .map_err(|_| SynthError::DeviceUnavailable("player thread ended".into()))??;
         Ok(Self {
             queue,
+            failed,
             shutdown: Some(shutdown_tx),
             thread: Some(thread),
         })
     }
 
-    fn build_stream() -> Result<(cpal::Stream, Arc<Mutex<PlayQueue>>), SynthError> {
+    fn build_stream(
+        failed: Arc<AtomicBool>,
+    ) -> Result<(cpal::Stream, Arc<Mutex<PlayQueue>>), SynthError> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -127,7 +135,10 @@ impl StreamPlayer {
                 move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
                     lock(&cb_queue).fill(data);
                 },
-                |err| eprintln!("[speechcraft] stream playback error: {err}"),
+                move |err| {
+                    failed.store(true, Ordering::Relaxed);
+                    eprintln!("[speechcraft] stream playback error: {err}");
+                },
                 None,
             )
             .map_err(|e| SynthError::BuildStreamError(e.to_string()))?;
@@ -148,6 +159,13 @@ impl StreamPlayer {
     #[must_use]
     pub fn queued_ms(&self) -> u64 {
         lock(&self.queue).queued_ms()
+    }
+
+    /// True once the output stream reported an error (device unplugged,
+    /// driver error); playback has stopped then.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
     }
 }
 

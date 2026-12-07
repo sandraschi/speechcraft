@@ -7,6 +7,7 @@ use speechcraft_dsp::capture::AudioCaptureManager;
 use speechcraft_dsp::stream_player::StreamPlayer;
 use speechcraft_dsp::AudioRingBuffer;
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
@@ -31,6 +32,11 @@ pub trait AudioIo: Send {
     fn flush(&mut self);
     /// Milliseconds of playback still queued.
     fn queued_ms(&self) -> u64;
+    /// A device that stopped working mid-session (unplugged, driver error);
+    /// the session ends with its reason. `None` while all is well.
+    fn failed(&self) -> Option<AudioFailure> {
+        None
+    }
 }
 
 /// Audio with no devices: silent microphone, playback discarded. For tests
@@ -87,6 +93,8 @@ fn unusable(name: &str) -> bool {
 /// A running capture: dropping `stop` ends it.
 struct Capture {
     ring: Arc<Mutex<AudioRingBuffer>>,
+    /// Set when the input stream fails (device unplugged, driver error).
+    failed: Arc<AtomicBool>,
     stop: mpsc::Sender<()>,
     thread: JoinHandle<()>,
 }
@@ -106,7 +114,7 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
         b.opening.insert(name.to_owned());
     }
     let ring = Arc::new(Mutex::new(AudioRingBuffer::new(RING_CAPACITY)));
-    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<Arc<AtomicBool>, String>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let cap_ring = Arc::clone(&ring);
     let dev = name.to_owned();
@@ -116,11 +124,12 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
         .name("speechcraft-live-mic".into())
         .spawn(move || {
             let mut mgr = AudioCaptureManager::new();
+            let failed = mgr.failure_flag();
             let r = mgr.start_capture(Some(&dev), cap_ring);
             mic_book().opening.remove(&dev);
             match r {
                 Ok(_) => {
-                    let _ = ready_tx.send(Ok(()));
+                    let _ = ready_tx.send(Ok(failed));
                     let _ = stop_rx.recv();
                     mgr.stop_capture();
                 }
@@ -140,8 +149,9 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
     // the session start with it. On timeout `stop` is dropped, so the capture
     // thread ends itself if the device ever answers.
     match ready_rx.recv_timeout(MIC_OPEN_TIMEOUT) {
-        Ok(Ok(())) => Ok(Capture {
+        Ok(Ok(failed)) => Ok(Capture {
             ring,
+            failed,
             stop: stop_tx,
             thread,
         }),
@@ -225,6 +235,7 @@ pub struct CpalAudio {
     read_total: usize,
     pending: VecDeque<i16>,
     player: StreamPlayer,
+    mic_failed: Arc<AtomicBool>,
     stop: Option<mpsc::Sender<()>>,
     capture: Option<JoinHandle<()>>,
     input_device: String,
@@ -250,6 +261,7 @@ impl CpalAudio {
             read_total,
             pending: VecDeque::new(),
             player,
+            mic_failed: cap.failed,
             stop: Some(cap.stop),
             capture: Some(cap.thread),
             input_device,
@@ -293,6 +305,22 @@ impl AudioIo for CpalAudio {
 
     fn queued_ms(&self) -> u64 {
         self.player.queued_ms()
+    }
+
+    fn failed(&self) -> Option<AudioFailure> {
+        if self.mic_failed.load(Ordering::Relaxed) {
+            return Some(AudioFailure {
+                reason: "mic",
+                message: format!("Mikrofon getrennt ({})", self.input_device),
+            });
+        }
+        if self.player.failed() {
+            return Some(AudioFailure {
+                reason: "speaker",
+                message: "Lautsprecher getrennt".into(),
+            });
+        }
+        None
     }
 }
 

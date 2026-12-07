@@ -11,6 +11,7 @@
 use crate::{AudioRingBuffer, SAMPLE_RATE_16K};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, Host, Stream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
@@ -42,6 +43,8 @@ pub struct AudioCaptureManager {
     host: Host,
     active_stream: Option<Stream>,
     active_device_name: Option<String>,
+    /// Set by the stream's error callback (device unplugged, driver error).
+    stream_failed: Arc<AtomicBool>,
 }
 
 impl AudioCaptureManager {
@@ -51,7 +54,16 @@ impl AudioCaptureManager {
             host: cpal::default_host(),
             active_stream: None,
             active_device_name: None,
+            stream_failed: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Flag the running capture's error callback sets when the stream fails
+    /// (device unplugged, driver error). Cleared by `start_capture`; another
+    /// thread can watch it.
+    #[must_use]
+    pub fn failure_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stream_failed)
     }
 
     /// Lists all available physical audio input devices.
@@ -135,7 +147,10 @@ impl AudioCaptureManager {
         let source_sample_rate = default_config.sample_rate().0;
         let config: cpal::StreamConfig = default_config.into();
 
-        let err_callback = |err: cpal::StreamError| {
+        self.stream_failed.store(false, Ordering::Relaxed);
+        let failed = Arc::clone(&self.stream_failed);
+        let err_callback = move |err: cpal::StreamError| {
+            failed.store(true, Ordering::Relaxed);
             eprintln!("SpeechCraft AudioCapture error: {err}");
         };
 
