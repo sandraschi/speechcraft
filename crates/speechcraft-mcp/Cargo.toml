@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 speechcraft-core = { path = "../speechcraft-core" }
 speechcraft-dsp = { path = "../speechcraft-dsp" }
+speechcraft-local = { path = "../speechcraft-local" }
 databasecraft-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

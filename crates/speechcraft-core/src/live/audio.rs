@@ -14,8 +14,18 @@ use std::thread::{self, JoinHandle};
 
 /// Samples in one 100 ms microphone chunk at 16 kHz.
 pub const MIC_CHUNK: usize = 1600;
-/// How long to wait for a microphone to open.
+/// How long to wait for a microphone to open by default.
 const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// Env override in seconds (1..=60), for slow devices or a service starting at boot.
+pub const MIC_OPEN_TIMEOUT_ENV: &str = "SPEECHCRAFT_MIC_OPEN_TIMEOUT_S";
+
+fn mic_open_timeout() -> std::time::Duration {
+    std::env::var(MIC_OPEN_TIMEOUT_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| (1..=60).contains(s))
+        .map_or(MIC_OPEN_TIMEOUT, std::time::Duration::from_secs)
+}
 /// Two seconds of 16 kHz capture.
 const RING_CAPACITY: usize = 32_000;
 /// Never hold more than two seconds of unsent microphone audio.
@@ -148,7 +158,7 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
     // Opening a stuck input device can block inside the driver; do not hang
     // the session start with it. On timeout `stop` is dropped, so the capture
     // thread ends itself if the device ever answers.
-    match ready_rx.recv_timeout(MIC_OPEN_TIMEOUT) {
+    match ready_rx.recv_timeout(mic_open_timeout()) {
         Ok(Ok(failed)) => Ok(Capture {
             ring,
             failed,

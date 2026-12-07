@@ -1,4 +1,4 @@
-# SpeechCraft — AGENTS.md
+# SpeechCraft â€” AGENTS.md
 
 **Purpose**: Local-first acoustic studio, wake word coordinator, and neural voice command bus for the ArtCraft ecosystem.
 
@@ -44,3 +44,9 @@ status sections and user warnings in nine repos. Full rules:
   (15 or more) or removes 3 or more headings. A removal Sandra asked for passes with
   `Docs-Removal-Approved: <who and why>` in the message. Enable once per clone:
   `git config core.hooksPath .githooks`. Never use `--no-verify`; if a hook blocks you, stop and ask.
+
+## Repo hygiene
+
+- Line endings: LF only, in every file.
+- One trunk (`master`). No leftover agent branches or WIP branches; merge or delete.
+- Agent commits name the agent, its model and the IDE or surface it ran from.

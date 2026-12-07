@@ -16,6 +16,8 @@ use std::io::{BufRead, Write};
 
 use speechcraft_mcp::serve;
 
+mod local_cli;
+
 #[derive(Parser, Debug)]
 #[command(
     name = "speechcraft-mcp",
@@ -632,8 +634,19 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).as_deref() == Some("live-try") {
-        return live_try(&LiveTryArgs::parse_from(std::env::args().skip(1)));
+    match std::env::args().nth(1).as_deref() {
+        Some("live-try") => return live_try(&LiveTryArgs::parse_from(std::env::args().skip(1))),
+        Some("listen") => {
+            return local_cli::listen(local_cli::ListenArgs::parse_from(std::env::args().skip(1)))
+                .await
+        }
+        Some("transcribe") => {
+            return local_cli::transcribe(&local_cli::TranscribeArgs::parse_from(
+                std::env::args().skip(1),
+            ))
+        }
+        Some("models") => return local_cli::models(),
+        _ => {}
     }
     let args = Args::parse();
     let store = DatabaseStore::open_in_memory()?;

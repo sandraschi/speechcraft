@@ -42,7 +42,8 @@ code on 2026-12-07.
   synthetic envelopes computed from four numbers per word, not recorded or trained models, so they
   cannot recognise the spoken words. A real wake word (sherpa-onnx keyword spotter) is on the roadmap.
 - **Fleet Voice Command Bus**: Direct native routing to fleet-agent (`10996`) for entity execution (`fritz`, `codercraft`, `robotcraft`, `calibre`, `plexy`), with spoken feedback and audible timers.
-  *Real state: HTTP dispatch to `10996` exists; nothing feeds it real recognised speech yet.*
+  *Real state (corrected 2026-12-07): `VoiceBusManager::route_intent` is simulated; it sends
+  nothing and makes up replies. The real bus client is the new listener below (`listen::post_intent`).*
 - **Prosody & Phoneme Sculptor**: Interactive sliders for Pitch Semitones, Speech Rate, Chest Warmth, Breathiness, and Acoustic Gravity.
   *Real state: the sliders shape the built-in tone synthesizer, which makes tones, not words. Real
   speech style comes from the Gemini delivery-style text instead.*
@@ -170,6 +171,42 @@ fake server and uses a device-free audio (tests); release builds ignore it.
 `live-try --no-audio` opens neither microphone nor speaker and only checks key, TLS and setup
 against the real service. A microphone that does not open within 8 s is reported as an error
 instead of hanging the caller.
+
+## Local speech and the always-on listener (added 2026-12-07)
+
+In process through k2-fsa's `sherpa-onnx` crate (crate `speechcraft-local`), no Python:
+
+| Piece | Model | Languages |
+|---|---|---|
+| Speech to text | Parakeet TDT 0.6B v3 int8 | German, English, 23 more European |
+| Speech to text | SenseVoice int8 2024-07-17 | Japanese, Chinese, Korean, Cantonese, English |
+| Wake word | zipformer keyword spotter 3.3M, plain-text phrases | English phrases |
+| Voice activity | Silero VAD | any |
+
+```powershell
+powershell -File scripts\fetch-models.ps1            # about 900 MB, once, to %LOCALAPPDATA%\speechcraft\models
+speechcraft-mcp models                               # which models are present
+speechcraft-mcp transcribe clip.wav --engine parakeet  # or sense_voice
+speechcraft-mcp listen --wake "hey jarvis" --emergency "stop all robots"
+speechcraft-mcp listen --print-config                # all settings; --config file.json to load them
+```
+
+`listen` is the Rust successor of speech-mcp's wake loop: wake phrase, greeting, the command cut
+at your pause (not a fixed 6 s), local speech to text, `POST` to fleet-agent
+(`http://127.0.0.1:10996/api/voice/intent`, VOICE_COMMAND_BUS.md section 3), spoken reply.
+Emergency phrases need no wake phrase and are heard in every state. Saying "sleep sleep" in a
+command pauses it until a resume phrase (default "wakey wakey"). JSON log lines on stdout.
+`scripts\install-listener-service.ps1` installs it under nssm (`-User` to run as your account).
+
+Measured on Goliath (CPU, int8): German 2.8 s clip in 187 ms, English 16.7 s in 963 ms, Japanese
+7.2 s in 182 ms. Model tests use the models' own clips: `cargo test -p speechcraft-local -p
+speechcraft-core -- --ignored`.
+
+**Open (2026-12-07):** on Goliath (Windows Insider Dev build 29704) opening a microphone from
+these Rust binaries hangs in WASAPI `IAudioClient::Initialize` (cpal 0.15, cpal 0.18 and the
+`wasapi` crate alike), while PortAudio from Python opens the same mic. This also affects the
+Gemini Live mic. `cargo run -p speechcraft-dsp --example mic_probe -- <name>` shows the step.
+`SPEECHCRAFT_MIC_OPEN_TIMEOUT_S` sets the open timeout (default 4 s).
 
 ## Ports
 

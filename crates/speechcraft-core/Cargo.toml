@@ -7,6 +7,7 @@ authors.workspace = true
 
 [dependencies]
 speechcraft-dsp = { path = "../speechcraft-dsp" }
+speechcraft-local = { path = "../speechcraft-local" }
 databasecraft-store.workspace = true
 databasecraft-core.workspace = true
 serde.workspace = true

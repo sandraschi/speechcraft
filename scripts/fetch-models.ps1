@@ -1,0 +1,48 @@
+<#
+.SYNOPSIS
+    Downloads SpeechCraft's local speech models (sherpa-onnx releases) once.
+
+.DESCRIPTION
+    Target folder: $env:SPEECHCRAFT_MODELS if set, else %LOCALAPPDATA%\speechcraft\models.
+    About 900 MB in total. Models already present are skipped.
+
+    - silero_vad.onnx                          voice activity detection
+    - kws zipformer gigaspeech 3.3M            wake word / keyword spotting (English phrases)
+    - SenseVoice int8 2024-07-17               Japanese, Chinese, Korean, Cantonese, English
+    - Parakeet TDT 0.6B v3 int8                German, English and 23 other European languages
+
+.PARAMETER Only
+    Fetch just these: vad, kws, sensevoice, parakeet.
+#>
+param([string[]]$Only = @('vad', 'kws', 'sensevoice', 'parakeet'))
+
+$ErrorActionPreference = 'Stop'
+$root = if ($env:SPEECHCRAFT_MODELS) { $env:SPEECHCRAFT_MODELS } else { Join-Path $env:LOCALAPPDATA 'speechcraft\models' }
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+$base = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+
+$models = @(
+    @{ id = 'vad'; check = 'silero_vad.onnx'; url = "$base/asr-models/silero_vad.onnx"; archive = $false },
+    @{ id = 'kws'; check = 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt'; url = "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"; archive = $true },
+    @{ id = 'sensevoice'; check = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\tokens.txt'; url = "$base/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"; archive = $true },
+    @{ id = 'parakeet'; check = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\tokens.txt'; url = "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"; archive = $true }
+)
+
+foreach ($m in $models | Where-Object { $Only -contains $_.id }) {
+    if (Test-Path (Join-Path $root $m.check)) {
+        Write-Host "[skip] $($m.id) already present"
+        continue
+    }
+    $file = Join-Path $root ([IO.Path]::GetFileName($m.url))
+    Write-Host "[get ] $($m.id) <- $($m.url)"
+    Invoke-WebRequest -UseBasicParsing -Uri $m.url -OutFile $file -TimeoutSec 3600
+    if ($m.archive) {
+        Write-Host "[untar] $file"
+        tar -xjf $file -C $root
+        if ($LASTEXITCODE -ne 0) { throw "tar failed for $file" }
+        Remove-Item $file
+    }
+    if (-not (Test-Path (Join-Path $root $m.check))) { throw "$($m.id): $($m.check) missing after download" }
+    Write-Host "[ ok ] $($m.id)"
+}
+Write-Host "Models in $root"

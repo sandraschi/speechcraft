@@ -19,7 +19,10 @@ use speechcraft_dsp::InputDeviceInfo;
 use std::time::Duration;
 
 const MODELS: [(&str, &str); 2] = [
-    (DEFAULT_MODEL, "Gemini 4 Live (Unified Dialogue + Reasoning)"),
+    (
+        DEFAULT_MODEL,
+        "Gemini 4 Live (Unified Dialogue + Reasoning)",
+    ),
     (
         TRANSLATE_MODEL,
         "Gemini 4 Live Translate (70+ Languages Speech-to-Speech)",
@@ -130,8 +133,7 @@ impl GeminiLivePanel {
                 "session" => match ev.data["event"].as_str() {
                     Some("started") => {
                         self.live_state = "listening".to_string();
-                        self.active_mic_name =
-                            ev.data["input_device"].as_str().map(str::to_owned);
+                        self.active_mic_name = ev.data["input_device"].as_str().map(str::to_owned);
                         self.last_error = None;
                     }
                     Some("resumed") => {
@@ -450,10 +452,7 @@ impl GeminiLivePanel {
                                         );
                                     }
                                 });
-                            ui.checkbox(
-                                &mut self.echo_target_language,
-                                "Echo target language",
-                            );
+                            ui.checkbox(&mut self.echo_target_language, "Echo target language");
                         });
                     }
 

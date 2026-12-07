@@ -396,9 +396,11 @@ impl Worker {
             }
             for ctx in context_updates {
                 if send_err.is_none() {
-                    if let Err(e) =
-                        self.send(&context_update_message(&ctx.role, &ctx.text, ctx.turn_complete))
-                    {
+                    if let Err(e) = self.send(&context_update_message(
+                        &ctx.role,
+                        &ctx.text,
+                        ctx.turn_complete,
+                    )) {
                         send_err = Some(e);
                     }
                 }
@@ -560,10 +562,7 @@ impl Worker {
                 ServerEvent::Resumption(h) => self.resume = Some(h),
                 ServerEvent::GoAway => go_away = true,
                 ServerEvent::InteractionStatus(status) => {
-                    self.log(
-                        "interaction_status",
-                        json!({"status": status}),
-                    );
+                    self.log("interaction_status", json!({"status": status}));
                 }
                 ServerEvent::Other => {
                     let has_tool_call = serde_json::from_str::<Value>(text)

@@ -8,14 +8,14 @@
 //! (audio is opened by the caller in between) and logs `session started`, or
 //! `error` and `session ended`. `start` does both in one call.
 
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
 use super::audio::{AudioFailure, AudioIo};
 use super::events::{EventLog, LiveEvent};
 use super::proto::{
     endpoint_url, AudioMode, LiveConfig, LiveTool, ThinkingLevel, TranslationConfig,
 };
 use super::worker::{self, Conn, Worker, WorkerInit};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;

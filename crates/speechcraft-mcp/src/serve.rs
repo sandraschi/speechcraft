@@ -219,8 +219,7 @@ fn live_context(mut req: Request) {
 
 fn live_video(mut req: Request) {
     let is_jpeg = req.headers().iter().any(|h| {
-        h.field.equiv("Content-Type")
-            && h.value.as_str().to_lowercase().starts_with("image/jpeg")
+        h.field.equiv("Content-Type") && h.value.as_str().to_lowercase().starts_with("image/jpeg")
     });
     let res = if is_jpeg {
         let mut bytes = Vec::new();
@@ -230,11 +229,17 @@ fn live_video(mut req: Request) {
         }
     } else {
         let mut body = String::new();
-        match req.as_reader().take(MAX_VIDEO_BODY).read_to_string(&mut body) {
+        match req
+            .as_reader()
+            .take(MAX_VIDEO_BODY)
+            .read_to_string(&mut body)
+        {
             Ok(_) => match serde_json::from_str::<Value>(&body) {
                 Ok(v) => match v["jpeg_base64"].as_str() {
                     Some(b64) => manager().send_video_frame_base64(b64),
-                    None => Err("body must be JSON {\"jpeg_base64\": \"...\"} or image/jpeg".into()),
+                    None => {
+                        Err("body must be JSON {\"jpeg_base64\": \"...\"} or image/jpeg".into())
+                    }
                 },
                 Err(e) => Err(format!("bad request body: {e}")),
             },

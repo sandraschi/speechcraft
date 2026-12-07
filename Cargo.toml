@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/speechcraft-dsp",
+    "crates/speechcraft-local",
     "crates/speechcraft-core",
     "crates/speechcraft-mcp",
     "crates/speechcraft-app",
