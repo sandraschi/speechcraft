@@ -725,3 +725,138 @@ fn talk_key_drops_the_rest_of_his_turn_until_it_ends() {
     assert!(wait_until(|| rec.lock().expect("rec").plays >= 2));
     m.stop();
 }
+
+/// Server side of a goAway: send it, read what the client still sends, close.
+fn go_away_and_close(ws: &mut Ws) {
+    send(ws, &fixture("go_away"));
+    let _ = ws
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(500)));
+    drain(ws);
+    let _ = ws.close(None);
+    let _ = ws.flush();
+}
+
+#[test]
+fn a_reconnect_ends_the_barge_in_so_his_next_answer_plays() {
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let ep = fake_live(2, move |i, mut ws| {
+        handshake(&mut ws);
+        if i == 0 {
+            send(&mut ws, &fixture("audio_and_transcript"));
+            if go_rx.recv_timeout(WAIT).is_err() {
+                return;
+            }
+            go_away_and_close(&mut ws);
+        } else {
+            if go_rx.recv_timeout(WAIT).is_err() {
+                return;
+            }
+            send(&mut ws, &fixture("audio_and_transcript"));
+            drain(&mut ws);
+        }
+    });
+    let m = Manager::new();
+    let (audio, rec) = NullAudio::boxed();
+    m.start(req("organcraft", ep, 1, &[]), audio)
+        .expect("start");
+    assert!(wait_until(|| rec.lock().expect("rec").plays >= 1));
+    // She cuts into his turn; then the connection is replaced mid-turn.
+    m.talk(true);
+    assert!(wait_until(|| rec.lock().expect("rec").flushes >= 1));
+    m.talk(false);
+    go_tx.send(()).expect("go");
+    assert!(wait_until(
+        || has_event(&m, "session", |d| d["event"] == "resumed")
+    ));
+    let before = rec.lock().expect("rec").plays;
+    go_tx.send(()).expect("go");
+    assert!(
+        wait_until(|| rec.lock().expect("rec").plays > before),
+        "his first answer after the reconnect must play"
+    );
+    m.stop();
+}
+
+#[test]
+fn endless_reconnects_end_the_session_as_connection_lost() {
+    // Every connection completes setup and is closed at once.
+    let ep = fake_live(30, move |_, mut ws| {
+        handshake(&mut ws);
+        let _ = ws.close(None);
+        let _ = ws.flush();
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    m.start(req("organcraft", ep, 1, &[]), audio)
+        .expect("start");
+    assert!(wait_until(|| m.status()["active"] == false));
+    let (events, _) = m.events(0);
+    let resumed = events
+        .iter()
+        .filter(|e| e.kind == "session" && e.data["event"] == "resumed")
+        .count();
+    assert!(
+        (1..=5).contains(&resumed),
+        "at most 5 reconnects, got {resumed}"
+    );
+    let err = events.iter().position(|e| e.kind == "error");
+    let ended = events
+        .iter()
+        .position(|e| e.kind == "session" && e.data["event"] == "ended");
+    let (Some(err), Some(ended)) = (err, ended) else {
+        panic!("missing error or ended: {events:?}");
+    };
+    assert!(err < ended);
+    assert_eq!(events[ended].data["reason"], "connection_lost");
+}
+
+#[test]
+fn a_tool_answer_that_outlives_its_connection_is_reported_lost() {
+    // The app answers only after the connection was replaced.
+    let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = l.local_addr().expect("addr").port();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    thread::spawn(move || {
+        if let Ok((s, _)) = l.accept() {
+            let mut r = BufReader::new(s.try_clone().expect("clone"));
+            let mut line = String::new();
+            let _ = r.read_line(&mut line);
+            let _ = release_rx.recv_timeout(WAIT);
+            let mut s = s;
+            let _ = s.write_all(b"{\"ok\":true,\"result\":1}\n");
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
+    let (resp_tx, resp_rx) = mpsc::channel::<Value>();
+    let ep = fake_live(2, move |i, mut ws| {
+        handshake(&mut ws);
+        if i == 0 {
+            send(&mut ws, &fixture("tool_call"));
+            go_away_and_close(&mut ws);
+        } else {
+            while let Some(v) = read_json(&mut ws) {
+                if v.get("toolResponse").is_some() {
+                    let _ = resp_tx.send(v);
+                }
+            }
+        }
+    });
+    let m = Manager::new();
+    let (audio, _rec) = NullAudio::boxed();
+    m.start(req("organcraft", ep, port, &["organ_console"]), audio)
+        .expect("start");
+    assert!(wait_until(
+        || has_event(&m, "session", |d| d["event"] == "resumed")
+    ));
+    release_tx.send(()).expect("release");
+    assert!(wait_until(|| has_event(&m, "error", |d| d["message"]
+        .as_str()
+        .is_some_and(|s| s.contains("Werkzeug organ_console")))));
+    assert!(
+        resp_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "the new connection never issued that call"
+    );
+    assert_eq!(m.status()["active"], true);
+    m.stop();
+}

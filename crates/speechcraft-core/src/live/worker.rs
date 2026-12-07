@@ -10,6 +10,7 @@ use super::proto::{
 use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
 use super::session::{lock, Shared};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc;
@@ -26,6 +27,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TICK: Duration = Duration::from_millis(20);
 const RECONNECT_ATTEMPTS: usize = 3;
 const RECONNECT_BACKOFF_MS: [u64; RECONNECT_ATTEMPTS] = [0, 500, 1500];
+/// More reconnects than this within `RECONNECT_WINDOW` end the session: a
+/// server that accepts and closes at once would otherwise cycle forever.
+const RECONNECT_LIMIT: usize = 5;
+const RECONNECT_WINDOW: Duration = Duration::from_secs(120);
 /// Playback queue limit; beyond it the device is assumed stuck.
 const MAX_QUEUED_MS: u64 = 30_000;
 
@@ -210,6 +215,8 @@ struct ToolDone {
     call: ToolCall,
     response: Value,
     outcome: RelayOutcome,
+    /// The connection the call came in on (`Worker::conn_epoch` then).
+    epoch: u64,
 }
 
 pub(crate) struct Worker {
@@ -236,6 +243,10 @@ pub(crate) struct Worker {
     /// The talk key cut into his turn: drop his remaining audio of that turn
     /// until the server says `interrupted` or `turnComplete`.
     barge_in: bool,
+    /// Counts connections: a tool answer for an older one cannot be delivered.
+    conn_epoch: u64,
+    /// When the recent reconnects happened (within `RECONNECT_WINDOW`).
+    reconnects: VecDeque<Instant>,
     tx: mpsc::Sender<ToolDone>,
     rx: mpsc::Receiver<ToolDone>,
 }
@@ -296,6 +307,8 @@ impl Worker {
             state: None,
             gate_open: None,
             barge_in: false,
+            conn_epoch: 0,
+            reconnects: VecDeque::new(),
             tx,
             rx,
         }
@@ -455,11 +468,25 @@ impl Worker {
             );
             return true;
         }
-        let msg = tool_response_message(&done.call.id, &done.call.name, done.response);
-        if send_err.is_none() {
-            if let Err(e) = self.send(&msg) {
-                *send_err = Some(e);
+        // A call from a replaced connection is unknown to the new one: a
+        // resumption handle is only issued while no call is pending, so the
+        // resumed session predates it. Say so instead of losing it silently.
+        let mut delivered = false;
+        if done.epoch == self.conn_epoch && send_err.is_none() {
+            let msg = tool_response_message(&done.call.id, &done.call.name, done.response);
+            match self.send(&msg) {
+                Ok(()) => delivered = true,
+                Err(e) => *send_err = Some(e),
             }
+        }
+        if !delivered {
+            self.log(
+                "error",
+                json!({"message": format!(
+                    "Antwort auf Werkzeug {} ging bei der Neuverbindung verloren",
+                    done.call.name
+                )}),
+            );
         }
         false
     }
@@ -568,6 +595,7 @@ impl Worker {
         let cfg = Arc::clone(&self.cfg);
         let port = self.tool_port;
         let tx = self.tx.clone();
+        let epoch = self.conn_epoch;
         let fallback = call.clone();
         let spawned = thread::Builder::new()
             .name("speechcraft-live-relay".into())
@@ -578,6 +606,7 @@ impl Worker {
                     call,
                     response,
                     outcome,
+                    epoch,
                 });
             });
         match spawned {
@@ -621,12 +650,34 @@ impl Worker {
     }
 
     /// Reconnect with the latest resumption handle, up to 3 attempts. Gate,
-    /// tools, allowed set and audio mode are untouched. Err carries the end reason.
+    /// tools, allowed set and audio mode are untouched; the turn in progress
+    /// ends. More than `RECONNECT_LIMIT` reconnects within `RECONNECT_WINDOW`
+    /// end the session. Err carries the end reason.
     fn reconnect(&mut self, why: &str) -> Result<(), &'static str> {
         self.set_state("reconnecting", None);
         if let Some(old) = self.conn.take() {
             old.close();
         }
+        let now = Instant::now();
+        while self
+            .reconnects
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= RECONNECT_WINDOW)
+        {
+            self.reconnects.pop_front();
+        }
+        if self.reconnects.len() >= RECONNECT_LIMIT {
+            self.log(
+                "error",
+                json!({"message": format!(
+                    "Die Verbindung zu Gemini Live bricht immer wieder ab (mehr als {RECONNECT_LIMIT} Neuverbindungen in {} s); Gespr\u{e4}ch beendet: {}",
+                    RECONNECT_WINDOW.as_secs(),
+                    redact(why, &self.key)
+                )}),
+            );
+            return Err("connection_lost");
+        }
+        self.reconnects.push_back(now);
         let mut last = redact(why, &self.key);
         for backoff in RECONNECT_BACKOFF_MS {
             thread::sleep(Duration::from_millis(backoff));
@@ -639,7 +690,12 @@ impl Worker {
             match Conn::open(&self.url, &self.cfg, self.resume.as_deref(), &self.key) {
                 Ok(c) => {
                     self.conn = Some(c);
+                    self.conn_epoch += 1;
                     self.drop_buffered_mic();
+                    // The turn in progress died with the old connection: a
+                    // barge-in must not silence his next answer.
+                    self.barge_in = false;
+                    self.finish_turn();
                     let data = if self.resume.is_some() {
                         json!({"event": "resumed", "session_id": self.session_id})
                     } else {
