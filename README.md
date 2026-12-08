@@ -232,6 +232,7 @@ not happened yet. The intended route is a rebuild, not a line-by-line port:
 - **Local STT, VAD, wake word, diarization and Kokoro TTS in process** through k2-fsa's official
   `sherpa-onnx` Rust crate (SenseVoice and Parakeet offline, streaming zipformer, Silero VAD,
   keyword spotter, speaker embeddings). This replaces the FunASR sidecar and the scaffolding above.
+- **Cohere Transcribe 2 / 2 Nano (planned, RSN)**: Apache 2.0 14-language ASR (`CohereLabs/cohere-transcribe-2.0-nano` 450M for CPU in-process, `2.0` 2B for GPU) with auto language detection, 10 ms word timestamps, forced alignment, and verbatim/clean modes - can unify the current Parakeet (EU) + SenseVoice (CJK) split in `speechcraft-local`. Tracking upstream `sherpa-onnx` export/integration at [k2-fsa/sherpa-onnx#4418](https://github.com/k2-fsa/sherpa-onnx/issues/4418) (v1 `OfflineCohereTranscribeModelConfig` is already in `sherpa-onnx` 2.0.3; v2 Nano ONNX weights exist at `whisperian/cohere-transcribe-2.0-nano-onnx` if we need an earlier `ort` prototype).
 - **Cloud providers** over HTTP: Gemini (already here), MAI-Transcribe 2.5 for STT.
 - **Batch jobs**: transcribe a file, subtitles, audiobook.
 - **Left behind** unless asked for: speech-mcp's older or weaker engines and its side features that
