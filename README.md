@@ -5,6 +5,8 @@
 ![MCP stdio](https://img.shields.io/badge/MCP-stdio-purple)
 ![ArtCraft harness](https://img.shields.io/badge/ArtCraft-harness-green)
 
+> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/speechcraft/releases/download/v0.2.1/speechcraft-manual-v0.2.1.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/speechcraft/releases/download/v0.2.1/speechcraft-manual-v0.2.1.pdf) ([source files](docs/booklet/)).
+
 SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-07): spoken output with
 Gemini 3.8 Flash TTS (voice plus free-text delivery style), two-way live voice sessions with
 Gemini 4 Live (thinking level, live translate, tool relay to the calling app, video frames, text
