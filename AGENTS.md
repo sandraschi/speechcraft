@@ -1,4 +1,4 @@
-# SpeechCraft â€” AGENTS.md
+# SpeechCraft - AGENTS.md
 
 **Purpose**: Local-first acoustic studio, wake word coordinator, and neural voice command bus for the ArtCraft ecosystem.
 
