@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 - 2026-12-12
+
+Changes since v0.2.1 (commit subjects, newest first):
+
+- fix(text): repair PowerShell escape and mojibake damage
+- docs: track Cohere Transcribe 2 / 2 Nano local STT in README and HELP
+- feat(app): complete Tier 4 (Command Palette Ctrl+K, Edit menu, switch_on_hover, bundled SKILL.md, Tofu Glyph Guard)
+
 ## Unreleased
 
 ### Added

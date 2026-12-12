@@ -1,3 +1,23 @@
+# SpeechCraft v0.3.0
+
+Changes since v0.2.1:
+
+- fix(text): repair PowerShell escape and mojibake damage
+- docs: track Cohere Transcribe 2 / 2 Nano local STT in README and HELP
+- feat(app): complete Tier 4 (Command Palette Ctrl+K, Edit menu, switch_on_hover, bundled SKILL.md, Tofu Glyph Guard)
+
+## Install
+
+Download the per-user `speechcraft-0.3.0-setup.exe` (no admin rights, adds a
+Start Menu entry and an uninstaller) or the plain `.exe` files below.
+`SHA256SUMS.txt` lists the checksums. The owner's manual is attached as PDF
+(print, A5) and EPUB (phone, tablet, e-reader). The exes are unsigned:
+Windows SmartScreen may ask, choose "More info" then "Run anyway".
+
+---
+
+_Previous release notes, kept for reference (full history in CHANGELOG.md):_
+
 # SpeechCraft v0.2.1 (2026-12-07)
 
 ## Highlights
