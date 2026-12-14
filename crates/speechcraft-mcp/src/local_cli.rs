@@ -41,7 +41,7 @@ pub struct ListenArgs {
     /// Said after the wake phrase; "" for silence.
     #[arg(long)]
     greeting: Option<String>,
-    /// parakeet (German, English, European) or sense_voice (Japanese, Chinese, Korean).
+    /// parakeet (DE/EN/EU), sense_voice (JA/ZH/KO/EN), or cohere_transcribe (14-lang).
     #[arg(long)]
     engine: Option<String>,
     /// Microphone, part of its name.
@@ -59,8 +59,9 @@ fn engine(name: &str) -> Result<Engine, String> {
     match name.to_lowercase().replace('-', "_").as_str() {
         "parakeet" => Ok(Engine::Parakeet),
         "sense_voice" | "sensevoice" => Ok(Engine::SenseVoice),
+        "cohere" | "cohere_transcribe" | "coheretranscribe" => Ok(Engine::CohereTranscribe),
         other => Err(format!(
-            "unknown engine {other:?}: use parakeet or sense_voice"
+            "unknown engine {other:?}: use parakeet, sense_voice, or cohere_transcribe"
         )),
     }
 }
@@ -130,7 +131,7 @@ pub async fn listen(a: ListenArgs) -> Result<(), Box<dyn std::error::Error>> {
 pub struct TranscribeArgs {
     /// WAV file (any sample rate, mono).
     file: PathBuf,
-    /// parakeet (German, English, European) or sense_voice (Japanese, Chinese, Korean).
+    /// parakeet (DE/EN/EU), sense_voice (JA/ZH/KO/EN), or cohere_transcribe (14-lang).
     #[arg(long, default_value = "parakeet")]
     engine: String,
     #[arg(long, default_value_t = 4)]

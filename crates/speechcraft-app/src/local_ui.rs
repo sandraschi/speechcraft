@@ -256,6 +256,7 @@ impl LocalListenerPanel {
                         ("Silero VAD", self.inventory.vad),
                         ("Parakeet v3", self.inventory.parakeet),
                         ("SenseVoice", self.inventory.sense_voice),
+                        ("Cohere 14-Lang", self.inventory.cohere_transcribe),
                     ] {
                         let (sym, col) = if present {
                             ("OK", ok_col)
@@ -318,6 +319,11 @@ impl LocalListenerPanel {
                                     SttEngine::SenseVoice,
                                     "SenseVoice (JA/ZH/KO/EN)",
                                 );
+                                ui.selectable_value(
+                                    &mut self.engine,
+                                    SttEngine::CohereTranscribe,
+                                    "Cohere (14-Lang)",
+                                );
                             });
 
                             ui.label("Microphone:");
@@ -372,6 +378,7 @@ impl LocalListenerPanel {
                         && match self.engine {
                             SttEngine::Parakeet => self.inventory.parakeet,
                             SttEngine::SenseVoice => self.inventory.sense_voice,
+                            SttEngine::CohereTranscribe => self.inventory.cohere_transcribe,
                         };
                     if !running {
                         if ui

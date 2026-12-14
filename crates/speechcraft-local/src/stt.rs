@@ -1,11 +1,11 @@
 //! Offline speech to text. Parakeet TDT v3 for German, English and other European languages;
-//! SenseVoice for Japanese, Chinese and Korean.
+//! SenseVoice for Japanese, Chinese and Korean; Cohere Transcribe for 14-language unified ASR.
 
-use crate::models::{file, PARAKEET_DIR, SENSE_VOICE_DIR};
+use crate::models::{file, file_any, COHERE_DIR, PARAKEET_DIR, SENSE_VOICE_DIR};
 use crate::{Error, Result, SAMPLE_RATE};
 use sherpa_onnx::{
-    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineSenseVoiceModelConfig,
-    OfflineTransducerModelConfig, Wave,
+    OfflineCohereTranscribeModelConfig, OfflineModelConfig, OfflineRecognizer,
+    OfflineRecognizerConfig, OfflineSenseVoiceModelConfig, OfflineTransducerModelConfig, Wave,
 };
 use std::path::Path;
 
@@ -14,6 +14,7 @@ use std::path::Path;
 pub enum Engine {
     Parakeet,
     SenseVoice,
+    CohereTranscribe,
 }
 
 impl Engine {
@@ -22,6 +23,7 @@ impl Engine {
         match self {
             Engine::Parakeet => "parakeet-tdt-0.6b-v3",
             Engine::SenseVoice => "sense-voice-2024-07-17",
+            Engine::CohereTranscribe => "cohere-transcribe-14-lang",
         }
     }
 
@@ -72,6 +74,17 @@ impl Transcriber {
                 mc.sense_voice = OfflineSenseVoiceModelConfig {
                     model: Some(file(&dir, "model.int8.onnx")?),
                     language: Some("auto".into()),
+                    use_itn: true,
+                };
+                mc.tokens = Some(file(&dir, "tokens.txt")?);
+            }
+            Engine::CohereTranscribe => {
+                let dir = root.join(COHERE_DIR);
+                mc.cohere_transcribe = OfflineCohereTranscribeModelConfig {
+                    encoder: Some(file_any(&dir, &["encoder.int8.onnx", "encoder.onnx"])?),
+                    decoder: Some(file_any(&dir, &["decoder.int8.onnx", "decoder.onnx"])?),
+                    language: Some("en".into()),
+                    use_punct: true,
                     use_itn: true,
                 };
                 mc.tokens = Some(file(&dir, "tokens.txt")?);
@@ -143,5 +156,14 @@ mod tests {
     fn lang_tags_are_cleaned() {
         assert_eq!(clean_lang("<|ja|>"), "ja");
         assert_eq!(clean_lang(""), "");
+    }
+
+    #[test]
+    fn cohere_transcribe_engine_metadata_and_serde() {
+        assert_eq!(Engine::CohereTranscribe.name(), "cohere-transcribe-14-lang");
+        let json = serde_json::to_string(&Engine::CohereTranscribe).expect("serialize");
+        assert_eq!(json, "\"cohere_transcribe\"");
+        let parsed: Engine = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(parsed, Engine::CohereTranscribe);
     }
 }
