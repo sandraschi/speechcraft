@@ -2,8 +2,11 @@
 
 Changes since v0.2.1:
 
+- feat(local): wire `Engine::CohereTranscribe` (14-language offline ASR) via `sherpa-onnx 2.0.3` across `speechcraft-local`, `speechcraft-mcp`, and `speechcraft-app`
+- Pin `craft-biz` to tag `v0.3.0` (eliminates sibling path dependency for reproducible builds)
 - fix(text): repair PowerShell escape and mojibake damage
 - docs: track Cohere Transcribe 2 / 2 Nano local STT in README and HELP
+- docs(release): v0.2.1 screenshots and owner's manual (PDF + EPUB)
 - feat(app): complete Tier 4 (Command Palette Ctrl+K, Edit menu, switch_on_hover, bundled SKILL.md, Tofu Glyph Guard)
 
 ## Install
