@@ -4,6 +4,7 @@
 //! / SenseVoice + Silero VAD + KWS) and real `POST /api/voice/intent` dispatch
 //! to `fleet-agent` on port 10996.
 
+use craft_biz_ui::skins::SkinPalette;
 use eframe::egui::{self, Color32};
 use speechcraft_core::listen::{
     model_inventory, model_root, post_intent, run_with_callback, BusIntent, ListenConfig,
@@ -189,7 +190,7 @@ impl LocalListenerPanel {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        is_dark: bool,
+        palette: &SkinPalette,
         input_devices: &[InputDeviceInfo],
         status_msg: &mut String,
     ) {
@@ -213,23 +214,11 @@ impl LocalListenerPanel {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
 
-        let accent = if is_dark {
-            Color32::from_rgb(56, 189, 248)
-        } else {
-            Color32::from_rgb(3, 105, 161)
-        };
-        let ok_col = Color32::from_rgb(34, 197, 94);
-        let warn_col = Color32::from_rgb(244, 63, 94);
-        let card_fill = if is_dark {
-            Color32::from_rgb(15, 23, 42)
-        } else {
-            Color32::from_rgb(241, 245, 249)
-        };
-        let card_stroke = if is_dark {
-            Color32::from_rgb(37, 52, 77)
-        } else {
-            Color32::from_rgb(203, 213, 225)
-        };
+        let accent = palette.accent_a;
+        let ok_col = palette.accent_ok;
+        let warn_col = palette.accent_warn;
+        let card_fill = palette.card_fill;
+        let card_stroke = palette.card_border;
 
         ui.horizontal(|ui| {
             ui.heading(egui::RichText::new("Local Listener (sherpa-onnx)").color(accent));

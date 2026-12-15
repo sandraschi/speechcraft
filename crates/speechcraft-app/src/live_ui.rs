@@ -6,6 +6,7 @@
 //! hold-to-talk barge-in, mid-session text notes, and live streaming
 //! transcript.
 
+use craft_biz_ui::skins::SkinPalette;
 use eframe::egui::{self, Color32};
 use speechcraft_core::live::audio::CpalAudio;
 use speechcraft_core::live::mic;
@@ -302,7 +303,7 @@ impl GeminiLivePanel {
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
-        is_dark: bool,
+        palette: &SkinPalette,
         input_devices: &[InputDeviceInfo],
         status_msg: &mut String,
     ) {
@@ -325,32 +326,16 @@ impl GeminiLivePanel {
             }
         }
 
-        let accent = if is_dark {
-            Color32::from_rgb(56, 189, 248)
-        } else {
-            Color32::from_rgb(3, 105, 161)
-        };
-        let gold = if is_dark {
-            Color32::from_rgb(245, 158, 11)
-        } else {
-            Color32::from_rgb(180, 83, 9)
-        };
-        let card_fill = if is_dark {
-            Color32::from_rgb(15, 23, 42)
-        } else {
-            Color32::from_rgb(241, 245, 249)
-        };
-        let card_stroke = if is_dark {
-            Color32::from_rgb(37, 52, 77)
-        } else {
-            Color32::from_rgb(203, 213, 225)
-        };
+        let accent = palette.accent_a;
+        let gold = palette.accent_b;
+        let card_fill = palette.card_fill;
+        let card_stroke = palette.card_border;
 
         ui.horizontal(|ui| {
             ui.heading(egui::RichText::new("Gemini 4 Live Studio").color(accent));
             ui.separator();
             let state_color = if active && !connecting {
-                Color32::from_rgb(34, 197, 94)
+                palette.accent_ok
             } else if connecting {
                 gold
             } else {
@@ -380,14 +365,56 @@ impl GeminiLivePanel {
                     format!("Key: {ks}")
                 };
                 let key_col = if ks == "missing" {
-                    Color32::from_rgb(244, 63, 94)
+                    palette.accent_warn
                 } else {
-                    Color32::from_rgb(34, 197, 94)
+                    palette.accent_ok
                 };
                 ui.label(egui::RichText::new(key_label).color(key_col).size(11.0));
             });
         });
 
+        ui.add_space(6.0);
+
+        // Live Speaking / Listening Energy Ribbon
+        let (ribbon_rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+        if ui.is_rect_visible(ribbon_rect) {
+            let p = ui.painter();
+            p.rect_filled(ribbon_rect, 4.0, palette.canvas);
+            p.rect_stroke(
+                ribbon_rect,
+                4.0,
+                egui::Stroke::new(1.0, palette.card_border),
+                egui::StrokeKind::Inside,
+            );
+            let t = ui.input(|i| i.time) as f32;
+            let (col, amp) = if !active {
+                (palette.text_secondary.gamma_multiply(0.35), 0.12)
+            } else if self.live_state.starts_with("speaking") {
+                (palette.accent_a, 0.85)
+            } else if self.live_state.starts_with("gated") {
+                (palette.accent_b, 0.35)
+            } else if connecting {
+                (palette.accent_b, 0.45)
+            } else {
+                (palette.accent_ok, 0.55)
+            };
+            let bars = 48usize;
+            let bw = ribbon_rect.width() / bars as f32;
+            for i in 0..bars {
+                let phase = (i as f32 * 0.28 + t * if active { 6.0 } else { 1.2 })
+                    .sin()
+                    .abs();
+                let h = (ribbon_rect.height() - 4.0) * (0.15 + 0.85 * amp * phase);
+                let x = ribbon_rect.min.x + i as f32 * bw + 1.0;
+                let y = ribbon_rect.center().y - h * 0.5;
+                p.rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2((bw - 2.0).max(1.0), h)),
+                    1.5,
+                    col,
+                );
+            }
+        }
         ui.add_space(6.0);
 
         // Session Configuration Card
@@ -556,7 +583,7 @@ impl GeminiLivePanel {
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(format!("Error: {err}"))
-                    .color(Color32::from_rgb(244, 63, 94))
+                    .color(palette.accent_warn)
                     .strong(),
             );
         }
@@ -701,8 +728,8 @@ impl GeminiLivePanel {
                         for line in &self.transcript {
                             let (tag, col) = match line.role.as_str() {
                                 "user" => ("YOU", gold),
-                                "context" => ("CTX", Color32::from_rgb(52, 211, 153)),
-                                "tool" => ("TOOL", Color32::from_rgb(168, 85, 247)),
+                                "context" => ("CTX", palette.accent_ok),
+                                "tool" => ("TOOL", palette.accent_b),
                                 _ => ("GEMINI", accent),
                             };
                             ui.horizontal_wrapped(|ui| {

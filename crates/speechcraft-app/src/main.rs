@@ -11,6 +11,7 @@
 mod chat_dock;
 mod dashboard_ui;
 mod help_center;
+mod layout;
 mod live_ui;
 mod llm_ui;
 mod local_ui;
@@ -138,6 +139,7 @@ pub struct SpeechCraftApp {
     pub chat: chat_dock::ChatDock,
     pub dashboard: dashboard_ui::DashboardPanel,
     pub palette: palette_ui::CommandPalette,
+    last_layout: layout::LayoutState,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +235,8 @@ impl SpeechCraftApp {
             }
         }
 
+        let layout = layout::LayoutState::load();
+
         Ok(Self {
             store,
             engine,
@@ -255,16 +259,16 @@ impl SpeechCraftApp {
             last_polled_total: 0,
             vad_engine: VadEngine::new(0.015, vad_threshold_slider),
             vad_threshold_slider,
-            audio_source_note: "SIMULATED IDLE — press Start Mic for live input".to_string(),
+            audio_source_note: "SIMULATED IDLE - press Start Mic for live input".to_string(),
             output_devices,
             selected_output_idx,
             router_url,
             speak_reply,
             router_reachable: None,
-            router_detail: "Router not probed yet — press Probe.".to_string(),
+            router_detail: "Router not probed yet - press Probe.".to_string(),
             stt_provider,
             tts_provider,
-            ui_zoom: 1.0,
+            ui_zoom: layout.ui_zoom,
             visualizer_zoom: 1.0,
             spec_analyzer,
             live_spectrum: live,
@@ -284,14 +288,15 @@ impl SpeechCraftApp {
             local_listener: local_ui::LocalListenerPanel::default(),
             skin: SkinState::load("speechcraft"),
             help_state: HelpState::default(),
-            show_buttonbar: true,
-            show_left_sidebar: true,
-            show_chat_dock: true,
-            show_status_bar: true,
+            show_buttonbar: layout.show_buttonbar,
+            show_left_sidebar: layout.show_left_sidebar,
+            show_chat_dock: layout.show_chat_dock,
+            show_status_bar: layout.show_status_bar,
             llm: llm_ui::LlmSettingsPanel::default(),
             chat: chat_dock::ChatDock::default(),
             dashboard: dashboard_ui::DashboardPanel::default(),
             palette: palette_ui::CommandPalette::default(),
+            last_layout: layout,
         })
     }
 
@@ -363,7 +368,7 @@ impl SpeechCraftApp {
         }
         let ring_opt = self.mic_ring.clone();
         let Some(ring) = ring_opt else {
-            self.audio_source_note = "CAPTURE FLAG ON BUT NO RING — restart mic".to_string();
+            self.audio_source_note = "CAPTURE FLAG ON BUT NO RING - restart mic".to_string();
             return;
         };
         // Snapshot under lock, then release before DSP work.
@@ -376,7 +381,7 @@ impl SpeechCraftApp {
             Err(_) => return,
         };
         if snapshot.is_empty() {
-            self.audio_source_note = "LIVE — waiting for first callback…".to_string();
+            self.audio_source_note = "LIVE - waiting for first callback…".to_string();
             return;
         }
         // VAD over the newest 80ms frame for stable metering.
@@ -419,7 +424,7 @@ impl SpeechCraftApp {
             .get(self.selected_device_idx)
             .map(|d| d.name.as_str())
             .unwrap_or("mic");
-        self.audio_source_note = format!("LIVE MIC — {dev} ({} samples buffered)", total);
+        self.audio_source_note = format!("LIVE MIC - {dev} ({} samples buffered)", total);
     }
 }
 
@@ -429,6 +434,19 @@ impl eframe::App for SpeechCraftApp {
         self.skin.apply_to_ctx(ui.ctx());
         let palette = self.skin.palette();
         self.is_dark_theme = !palette.is_light;
+
+        // Persist layout (bars + zoom) whenever it changes.
+        let now_layout = layout::LayoutState {
+            show_buttonbar: self.show_buttonbar,
+            show_left_sidebar: self.show_left_sidebar,
+            show_chat_dock: self.show_chat_dock,
+            show_status_bar: self.show_status_bar,
+            ui_zoom: self.ui_zoom,
+        };
+        if now_layout != self.last_layout {
+            now_layout.save();
+            self.last_layout = now_layout;
+        }
 
         // Craft keyboard shortcuts (Ctrl+K/Ctrl+Shift+P palette, Ctrl+, prefs, Ctrl+B buttonbar, Ctrl+Shift+B sidebar, Ctrl+J chat dock, F1 shortcuts)
         let (toggle_bar, toggle_side, toggle_chat, open_shortcuts, open_palette, open_prefs) = ui
@@ -660,7 +678,7 @@ impl eframe::App for SpeechCraftApp {
                 });
                 menu_titles.push(r.response);
 
-                // Craft Menu Bar Standard §3.1: switch_on_hover across top menus
+                // Craft Menu Bar Standard sec.3.1: switch_on_hover across top menus
                 let ctx = ui.ctx();
                 let is_open = |t: &egui::Response| {
                     egui::Popup::is_id_open(ctx, egui::Popup::default_response_id(t))
@@ -932,15 +950,13 @@ impl eframe::App for SpeechCraftApp {
                     }
                 }
                 StudioScreen::Cockpit => self.render_cockpit(ui),
-                StudioScreen::GeminiLive => self.gemini_live.render(
-                    ui,
-                    self.is_dark_theme,
-                    &self.input_devices,
-                    &mut self.status_msg,
-                ),
+                StudioScreen::GeminiLive => {
+                    self.gemini_live
+                        .render(ui, &palette, &self.input_devices, &mut self.status_msg)
+                }
                 StudioScreen::LocalListener => self.local_listener.render(
                     ui,
-                    self.is_dark_theme,
+                    &palette,
                     &self.input_devices,
                     &mut self.status_msg,
                 ),
@@ -1007,28 +1023,26 @@ impl eframe::App for SpeechCraftApp {
 
 impl SpeechCraftApp {
     fn render_cockpit(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         let loc = self.locale;
-        let cyan = Color32::from_rgb(56, 189, 248);
-        let gold = Color32::from_rgb(245, 158, 11);
+        let cyan = palette.accent_a;
+        let gold = palette.accent_b;
 
         // Poll the shared CPAL ring buffer FIRST so every widget below
         // (meters, VAD badge, wake state) reflects the real microphone.
         self.poll_live_audio();
 
-        ui.heading(format!("🎙️ {}", i18n::t(I18nKey::Cockpit, loc)));
+        ui.heading(i18n::t(I18nKey::Cockpit, loc));
         ui.label("Real-time ambient vocal listener, full-duplex conversational barge-in, and wake word ingress.");
         ui.add_space(4.0);
         // Honest source badge: LIVE vs SIMULATED IDLE. No gaslight meters.
         let (badge_text, badge_color) = if self.is_capturing_mic {
-            (
-                self.audio_source_note.clone(),
-                Color32::from_rgb(34, 197, 94),
-            )
+            (self.audio_source_note.clone(), palette.accent_ok)
         } else {
             (
-                "SIMULATED IDLE — visualizers animate a placeholder until you press Start Mic"
+                "SIMULATED IDLE - visualizers animate a placeholder until you press Start Mic"
                     .to_string(),
-                Color32::from_rgb(245, 158, 11),
+                palette.accent_b,
             )
         };
         ui.label(
@@ -1045,9 +1059,9 @@ impl SpeechCraftApp {
 
         ui.horizontal(|ui| {
             for (mode, label) in [
-                (VisualizerMode::Spectrum, "📊 Spectrum"),
-                (VisualizerMode::Oscilloscope, "〰 Oscilloscope"),
-                (VisualizerMode::VuMeter, "🎚 VU Meter"),
+                (VisualizerMode::Spectrum, "Spectrum"),
+                (VisualizerMode::Oscilloscope, "Oscilloscope"),
+                (VisualizerMode::VuMeter, "VU Meter"),
             ] {
                 if ui.selectable_label(self.viz_mode == mode, label).clicked() {
                     self.viz_mode = mode;
@@ -1058,8 +1072,8 @@ impl SpeechCraftApp {
             ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.ctrl));
 
         let canvas_response = egui::Frame::canvas(ui.style())
-            .fill(Color32::from_rgb(6, 10, 20))
-            .stroke(egui::Stroke::new(1.5, Color32::from_rgb(56, 189, 248)))
+            .fill(palette.canvas)
+            .stroke(egui::Stroke::new(1.5, palette.accent_a))
             .show(ui, |ui| {
                 ui.set_min_size(Vec2::new(ui.available_width(), 110.0));
                 let painter = ui.painter();
@@ -1070,7 +1084,7 @@ impl SpeechCraftApp {
                     let y = rect.min.y + (rect.height() / 4.0) * row as f32;
                     painter.line_segment(
                         [egui::pos2(rect.min.x, y), egui::pos2(rect.max.x, y)],
-                        egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(56, 189, 248, 25)),
+                        egui::Stroke::new(1.0, palette.accent_a.gamma_multiply(0.10)),
                     );
                 }
 
@@ -1102,11 +1116,11 @@ impl SpeechCraftApp {
                                 Vec2::new((bar_width - 2.0).max(1.0), h),
                             );
                             let color = if mag > 0.82 {
-                                Color32::from_rgb(244, 63, 94)
+                                palette.accent_warn
                             } else if mag > 0.55 {
-                                Color32::from_rgb(251, 191, 36)
+                                palette.accent_b
                             } else {
-                                Color32::from_rgb(0, 240, 255)
+                                palette.accent_a
                             };
                             // Soft glow underlay, then crisp bar
                             let glow = bar_rect.expand(2.0);
@@ -1143,14 +1157,11 @@ impl SpeechCraftApp {
                             .collect();
                         painter.add(egui::Shape::line(
                             pts.clone(),
-                            egui::Stroke::new(
-                                5.0,
-                                Color32::from_rgba_unmultiplied(0, 240, 255, 40),
-                            ),
+                            egui::Stroke::new(5.0, palette.accent_a.gamma_multiply(0.16)),
                         ));
                         painter.add(egui::Shape::line(
                             pts,
-                            egui::Stroke::new(2.0, Color32::from_rgb(0, 240, 255)),
+                            egui::Stroke::new(2.0, palette.accent_a),
                         ));
                     }
                     VisualizerMode::VuMeter => {
@@ -1160,11 +1171,11 @@ impl SpeechCraftApp {
                         for s in 0..segs {
                             let on = s < lit.min(segs);
                             let base = if s > 26 {
-                                Color32::from_rgb(244, 63, 94)
+                                palette.accent_warn
                             } else if s > 18 {
-                                Color32::from_rgb(251, 191, 36)
+                                palette.accent_b
                             } else {
-                                Color32::from_rgb(0, 240, 255)
+                                palette.accent_a
                             };
                             let c = if on {
                                 base
@@ -1189,7 +1200,7 @@ impl SpeechCraftApp {
                         self.visualizer_zoom
                     ),
                     egui::FontId::monospace(10.0),
-                    Color32::from_rgb(148, 163, 184),
+                    palette.text_secondary,
                 );
             });
 
@@ -1202,8 +1213,8 @@ impl SpeechCraftApp {
 
         // Hardware Audio Ingress Card (High Contrast)
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new(i18n::t(I18nKey::HardwareIngress, loc)).color(cyan));
                 ui.horizontal(|ui| {
@@ -1249,7 +1260,7 @@ impl SpeechCraftApp {
                             self.live_rms = 0.0;
                             self.live_confidence = 0.0;
                             self.audio_source_note =
-                                "SIMULATED IDLE — press Start Mic for live input".to_string();
+                                "SIMULATED IDLE - press Start Mic for live input".to_string();
                             self.status_msg = "Microphone streaming stopped".to_string();
                         } else {
                             let dev_name = self
@@ -1258,7 +1269,7 @@ impl SpeechCraftApp {
                                 .map(|d| d.name.as_str());
                             // Shared Arc: the CPAL callback writes HERE and the
                             // GUI polls the SAME Arc every frame. No more clone
-                            // disconnect — this was the fantasy-data bug.
+                            // disconnect - this was the fantasy-data bug.
                             let ring =
                                 Arc::new(Mutex::new(AudioRingBuffer::new(16_000 * 10)));
                             match self
@@ -1271,7 +1282,7 @@ impl SpeechCraftApp {
                                     self.last_polled_total = 0;
                                     self.is_capturing_mic = true;
                                     self.audio_source_note =
-                                        format!("LIVE MIC — {name} (streaming…)");
+                                        format!("LIVE MIC - {name} (streaming…)");
                                     self.status_msg =
                                         format!("Microphone capture active: '{name}'");
                                 }
@@ -1288,11 +1299,11 @@ impl SpeechCraftApp {
                     ui.separator();
                     let vad_thresh = self.vad_threshold_slider;
                     let vad_status = if !self.is_capturing_mic {
-                        "⚪ IDLE (mic off)"
+                        "IDLE (mic off)"
                     } else if self.live_rms >= vad_thresh {
-                        "🟢 SPEECH (live)"
+                        "SPEECH (live)"
                     } else {
-                        "⚪ QUIET (live)"
+                        "QUIET (live)"
                     };
                     ui.label(format!("VAD: {vad_status}"));
                     ui.separator();
@@ -1324,12 +1335,12 @@ impl SpeechCraftApp {
 
         ui.add_space(12.0);
 
-        // Speaker / Output Card — REAL enumeration + test tone.
+        // Speaker / Output Card - REAL enumeration + test tone.
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
-                ui.heading(egui::RichText::new("🔊 Speaker Output (Real Devices)").color(cyan));
+                ui.heading(egui::RichText::new("Speaker Output (Real Devices)").color(cyan));
                 ui.horizontal(|ui| {
                     ui.label("Output Device:");
                     let cur_out = self
@@ -1349,14 +1360,14 @@ impl SpeechCraftApp {
                                 ui.selectable_value(&mut self.selected_output_idx, idx, label);
                             }
                         });
-                    if ui.small_button("🔄").on_hover_text("Refresh output devices").clicked() {
+                    if ui.small_button("Refresh").on_hover_text("Refresh output devices").clicked() {
                         self.output_devices = self.engine.synth.list_output_devices();
                         self.status_msg = format!(
                             "Found {} output device(s)",
                             self.output_devices.len()
                         );
                     }
-                    if ui.button("🔔 Test Tone").on_hover_text("Synthesize + play a short tone through the default output").clicked() {
+                    if ui.button("Test Tone").on_hover_text("Synthesize + play a short tone through the default output").clicked() {
                         let clip = self.engine.synth.synthesize(
                             "SpeechCraft speaker test.",
                             "VP-MISTRESS",
@@ -1376,12 +1387,12 @@ impl SpeechCraftApp {
                 });
                 ui.label(
                     egui::RichText::new(if self.output_devices.is_empty() {
-                        "No output devices reported by OS — playback will buffer silently."
+                        "No output devices reported by OS - playback will buffer silently."
                     } else {
                         "Output list comes from the OS (CPAL). If empty, check Windows Sound settings."
                     })
                     .size(11.0)
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(palette.text_secondary),
                 );
             });
 
@@ -1389,8 +1400,8 @@ impl SpeechCraftApp {
 
         // Wake Word Controls Card (High Contrast)
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(
                     egui::RichText::new("Acoustic Ingress & Wake Word Configuration").color(cyan),
@@ -1426,11 +1437,11 @@ impl SpeechCraftApp {
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button("⚡ Simulate Wake Trigger").clicked() {
+                    if ui.button("Simulate Wake Trigger").clicked() {
                         let greet = self.engine.wake_coordinator.trigger_wake();
                         self.status_msg = format!("Wake triggered! Spoken response: '{greet}'");
                     }
-                    if ui.button("🌙 Simulate Sleep Command").clicked() {
+                    if ui.button("Simulate Sleep Command").clicked() {
                         let msg = self.engine.wake_coordinator.trigger_sleep();
                         self.status_msg = format!("Sleep triggered! '{msg}'");
                     }
@@ -1441,16 +1452,16 @@ impl SpeechCraftApp {
                          Simulated buttons are for testing without speaking.",
                     )
                     .size(11.0)
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(palette.text_secondary),
                 );
             });
 
         ui.add_space(12.0);
 
-        // Voice Command Bus Card — honest live/fallback mode.
+        // Voice Command Bus Card - honest live/fallback mode.
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(
                     egui::RichText::new(i18n::t(I18nKey::VoiceCommandBusTitle, loc)).color(cyan),
@@ -1459,27 +1470,27 @@ impl SpeechCraftApp {
                     ui.label("Router URL:");
                     ui.text_edit_singleline(&mut self.router_url);
                     if ui
-                        .small_button("📡 Probe")
+                        .small_button("Probe")
                         .on_hover_text("TCP-probe the fleet voice-bus router")
                         .clicked()
                     {
                         self.probe_router();
                     }
                     let (txt, col) = match self.router_reachable {
-                        Some(true) => ("🟢 ROUTER LIVE", Color32::from_rgb(34, 197, 94)),
-                        Some(false) => ("🟠 LOCAL FALLBACK", Color32::from_rgb(245, 158, 11)),
-                        None => ("⚪ NOT PROBED", Color32::GRAY),
+                        Some(true) => ("ROUTER LIVE", palette.accent_ok),
+                        Some(false) => ("LOCAL FALLBACK", palette.accent_b),
+                        None => ("NOT PROBED", Color32::GRAY),
                     };
                     ui.label(egui::RichText::new(txt).color(col).strong());
                 });
                 ui.label(
                     egui::RichText::new(format!(
-                        "Router: {} — {}. Transcription is typed here until an STT sidecar \
+                        "Router: {} - {}. Transcription is typed here until an STT sidecar \
                          (Whisper/FunASR/Sherpa) streams live transcripts.",
                         self.router_url, self.router_detail
                     ))
                     .size(11.0)
-                    .color(Color32::from_rgb(148, 163, 184)),
+                    .color(palette.text_secondary),
                 );
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -1522,11 +1533,7 @@ impl SpeechCraftApp {
                             for (receiver, transcript, reply) in
                                 self.dispatch_history.iter().rev().take(8)
                             {
-                                ui.label(
-                                    egui::RichText::new(format!("● {receiver}"))
-                                        .color(cyan)
-                                        .monospace(),
-                                );
+                                ui.label(egui::RichText::new(receiver).color(cyan).monospace());
                                 ui.label(transcript);
                                 ui.label(egui::RichText::new(reply).italics());
                                 ui.end_row();
@@ -1561,14 +1568,15 @@ impl SpeechCraftApp {
     }
 
     fn render_prosody_sculptor(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         let loc = self.locale;
-        ui.heading(format!("🎛️ {}", i18n::t(I18nKey::ProsodySculptor, loc)));
+        ui.heading(i18n::t(I18nKey::ProsodySculptor, loc));
         ui.label(
             "Sculpt vocal inflection, pitch contours, warmth, breathiness, and emotional gravity.",
         );
         ui.add_space(12.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("Presets:").color(Color32::from_rgb(245, 158, 11)));
+            ui.label(egui::RichText::new("Presets:").color(palette.accent_b));
             for (name, p, r, w, b, g) in PROSODY_PRESETS {
                 if ui.button(name).clicked() {
                     self.pitch_val = p;
@@ -1612,10 +1620,7 @@ impl SpeechCraftApp {
         ui.text_edit_multiline(&mut self.preview_text);
         ui.add_space(6.0);
 
-        if ui
-            .button(format!("▶ {}", i18n::t(I18nKey::SpeakText, loc)))
-            .clicked()
-        {
+        if ui.button(i18n::t(I18nKey::SpeakText, loc)).clicked() {
             let prosody = speechcraft_core::VocalProsody {
                 pitch_semitones: self.pitch_val,
                 rate_multiplier: self.rate_val,
@@ -1639,24 +1644,24 @@ impl SpeechCraftApp {
                 clip.duration_ms as f32 / 1000.0,
                 clip.integrated_lufs,
                 if played {
-                    "Active Output — heard on speakers"
+                    "Active Output - heard on speakers"
                 } else {
-                    "No output device — clip buffered, not heard"
+                    "No output device - clip buffered, not heard"
                 }
             );
         }
     }
 
     fn render_spoken_timeline(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         let loc = self.locale;
-        ui.heading(format!("📜 {}", i18n::t(I18nKey::SpokenTimeline, loc)));
+        ui.heading(i18n::t(I18nKey::SpokenTimeline, loc));
         ui.label("Paragraph-by-paragraph multitrack audiobook and voiceover mastering timeline.");
         ui.add_space(12.0);
 
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.new_paragraph_text);
-            if ui.button("➕ Add Paragraph").clicked() && !self.new_paragraph_text.trim().is_empty()
-            {
+            if ui.button("Add Paragraph").clicked() && !self.new_paragraph_text.trim().is_empty() {
                 let idx = self.engine.timeline.len();
                 let text = self.new_paragraph_text.trim().to_string();
                 let est_ms = (text.split_whitespace().count() as u64 * 400).max(400);
@@ -1688,13 +1693,13 @@ impl SpeechCraftApp {
         let mut play_idx: Option<usize> = None;
         for (i, item) in self.engine.timeline.iter().enumerate() {
             egui::Frame::group(ui.style())
-                .fill(Color32::from_rgb(15, 23, 42))
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+                .fill(palette.card_fill)
+                .stroke(egui::Stroke::new(1.0, palette.card_border))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.strong(
                             egui::RichText::new(format!("#{:02}", item.paragraph_idx + 1))
-                                .color(Color32::from_rgb(56, 189, 248)),
+                                .color(palette.accent_a),
                         );
                         ui.label(format!("Speaker: {}", item.speaker_voice_id));
                         ui.separator();
@@ -1704,7 +1709,7 @@ impl SpeechCraftApp {
                         ));
                         ui.separator();
                         ui.label(format!("Loudness: {:.1} LUFS", item.target_lufs));
-                        if ui.small_button("▶ Play Clip").clicked() {
+                        if ui.small_button("Play Clip").clicked() {
                             play_idx = Some(i);
                         }
                     });
@@ -1712,7 +1717,7 @@ impl SpeechCraftApp {
                     ui.label(
                         egui::RichText::new(&item.raw_text)
                             .italics()
-                            .color(Color32::from_rgb(241, 245, 249)),
+                            .color(palette.text_primary),
                     );
                 });
             ui.add_space(6.0);
@@ -1737,9 +1742,9 @@ impl SpeechCraftApp {
                     clip.duration_ms as f32 / 1000.0,
                     clip.integrated_lufs,
                     if played {
-                        "Active Output — heard on speakers"
+                        "Active Output - heard on speakers"
                     } else {
-                        "No output device — buffered only"
+                        "No output device - buffered only"
                     }
                 );
             }
@@ -1779,22 +1784,20 @@ impl SpeechCraftApp {
     }
 
     fn render_voice_bus_vault(&mut self, ui: &mut egui::Ui) {
+        let palette = self.skin.palette();
         let loc = self.locale;
-        ui.heading(format!("🔒 {}", i18n::t(I18nKey::VoiceprintVault, loc)));
+        ui.heading(i18n::t(I18nKey::VoiceprintVault, loc));
         ui.label("Enclave voiceprint biometric vault and fleet receiver matrix.");
         ui.add_space(12.0);
 
-        ui.heading(
-            egui::RichText::new("Registered Sovereign Voiceprints")
-                .color(Color32::from_rgb(56, 189, 248)),
-        );
+        ui.heading(egui::RichText::new("Registered Sovereign Voiceprints").color(palette.accent_a));
         for vp in &self.engine.voiceprints {
             egui::Frame::group(ui.style())
-                .fill(Color32::from_rgb(15, 23, 42))
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+                .fill(palette.card_fill)
+                .stroke(egui::Stroke::new(1.0, palette.card_border))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.strong(egui::RichText::new(&vp.name).color(Color32::from_rgb(245, 158, 11)));
+                        ui.strong(egui::RichText::new(&vp.name).color(palette.accent_b));
                         ui.label(format!("Gender: {}", vp.gender));
                         ui.separator();
                         ui.label(format!("Accent: {}", vp.accent));
@@ -1805,7 +1808,7 @@ impl SpeechCraftApp {
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.button(format!("🧪 Synthetic Match ({})", vp.profile_id)).on_hover_text("Lab test with synthetic tone — NOT a mic verification").clicked() {
+                        if ui.button(format!("Synthetic Match ({})", vp.profile_id)).on_hover_text("Lab test with synthetic tone - NOT a mic verification").clicked() {
                             let synthetic = vec![0.15f32; 16_000];
                             let res = self.engine.voiceprint_enclave.verify(&synthetic, &vp.embedding, &vp.profile_id);
                             self.status_msg = format!(
@@ -1815,7 +1818,7 @@ impl SpeechCraftApp {
                                 if res.is_authenticated { "YES" } else { "NO" }
                             );
                         }
-                        let live_label = if self.is_capturing_mic { "🎙 Verify Live Mic" } else { "🎙 Verify Live Mic (mic off)" };
+                        let live_label = if self.is_capturing_mic { "Verify Live Mic" } else { "Verify Live Mic (mic off)" };
                         if ui.button(live_label).on_hover_text("Verify the last 1s of REAL mic buffer against this voiceprint").clicked() {
                             if let Some(ring) = self.mic_ring.clone() {
                                 let samples = match ring.lock() {
@@ -1823,7 +1826,7 @@ impl SpeechCraftApp {
                                     Err(_) => Vec::new(),
                                 };
                                 if samples.len() < 1600 {
-                                    self.status_msg = "Live buffer too short — speak into the mic first.".to_string();
+                                    self.status_msg = "Live buffer too short - speak into the mic first.".to_string();
                                 } else {
                                     let res = self.engine.voiceprint_enclave.verify(&samples, &vp.embedding, &vp.profile_id);
                                     self.status_msg = format!(
@@ -1835,7 +1838,7 @@ impl SpeechCraftApp {
                                     );
                                 }
                             } else {
-                                self.status_msg = "Mic is off — press Start Mic in Cockpit first.".to_string();
+                                self.status_msg = "Mic is off - press Start Mic in Cockpit first.".to_string();
                             }
                         }
                     });
@@ -1849,14 +1852,15 @@ impl SpeechCraftApp {
                  ring buffer (needs mic on + speech). Enroll-via-mic lives in Settings.",
             )
             .size(11.0)
-            .color(Color32::from_rgb(148, 163, 184)),
+            .color(palette.text_secondary),
         );
     }
 
     fn render_settings(&mut self, ui: &mut egui::Ui) {
-        let cyan = Color32::from_rgb(56, 189, 248);
-        let dim = Color32::from_rgb(148, 163, 184);
-        ui.heading("⚙ Settings — audio, wake, bus, providers, UI");
+        let palette = self.skin.palette();
+        let cyan = palette.accent_a;
+        let dim = palette.text_secondary;
+        ui.heading("Settings - audio, wake, bus, providers, UI");
         ui.label(
             egui::RichText::new(
                 "Everything SpeechCraft remembers lives in speechcraft-settings.json \
@@ -1869,8 +1873,8 @@ impl SpeechCraftApp {
 
         // Audio
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new("Audio Devices").color(cyan));
                 ui.horizontal(|ui| {
@@ -1891,7 +1895,7 @@ impl SpeechCraftApp {
                                 );
                             }
                         });
-                    if ui.small_button("🔄").clicked() {
+                    if ui.small_button("Refresh").clicked() {
                         self.input_devices = self.engine.capture_manager.list_input_devices();
                         self.output_devices = self.engine.synth.list_output_devices();
                         self.status_msg = format!(
@@ -1944,8 +1948,8 @@ impl SpeechCraftApp {
 
         // Wake
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new("Wake Word").color(cyan));
                 ui.horizontal(|ui| {
@@ -1990,20 +1994,20 @@ impl SpeechCraftApp {
 
         // Bus + AI providers
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new("Voice Bus + AI Providers").color(cyan));
                 ui.horizontal(|ui| {
                     ui.label("Router URL:");
                     ui.text_edit_singleline(&mut self.router_url);
-                    if ui.small_button("📡 Probe").clicked() {
+                    if ui.small_button("Probe").clicked() {
                         self.probe_router();
                     }
                     let (txt, col) = match self.router_reachable {
-                        Some(true) => ("🟢 LIVE", Color32::from_rgb(34, 197, 94)),
-                        Some(false) => ("🟠 FALLBACK", Color32::from_rgb(245, 158, 11)),
-                        None => ("⚪ ?", Color32::GRAY),
+                        Some(true) => ("LIVE", palette.accent_ok),
+                        Some(false) => ("FALLBACK", palette.accent_b),
+                        None => ("?", Color32::GRAY),
                     };
                     ui.label(egui::RichText::new(txt).color(col).strong());
                 });
@@ -2014,7 +2018,7 @@ impl SpeechCraftApp {
                     ui.checkbox(&mut self.speak_reply, "Speak fleet replies aloud");
                 });
                 ui.horizontal(|ui| {
-                    ui.label("STT (speech→text):");
+                    ui.label("STT (speech->text):");
                     egui::ComboBox::from_id_salt("settings_stt")
                         .selected_text(format!("{:?}", self.stt_provider))
                         .show_ui(ui, |ui| {
@@ -2027,7 +2031,7 @@ impl SpeechCraftApp {
                                 ui.selectable_value(&mut self.stt_provider, p, format!("{p:?}"));
                             }
                         });
-                    ui.label("TTS (text→speech):");
+                    ui.label("TTS (text->speech):");
                     egui::ComboBox::from_id_salt("settings_tts")
                         .selected_text(format!("{:?}", self.tts_provider))
                         .show_ui(ui, |ui| {
@@ -2057,8 +2061,8 @@ impl SpeechCraftApp {
 
         // UI + persistence
         egui::Frame::group(ui.style())
-            .fill(Color32::from_rgb(15, 23, 42))
-            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new("Interface + Persistence").color(cyan));
                 ui.horizontal(|ui| {
@@ -2090,127 +2094,6 @@ impl SpeechCraftApp {
         ui.add_space(8.0);
         // Full Craft Skinning Card (Baroque Velvet & Gold, 11 palettes, 5 decorations, 7 backdrops)
         skins::skin_settings_card(ui, &mut self.skin);
-    }
-
-    #[allow(dead_code)]
-    fn render_help(&mut self, ui: &mut egui::Ui) {
-        let cyan = Color32::from_rgb(56, 189, 248);
-        let gold = Color32::from_rgb(245, 158, 11);
-        let dim = Color32::from_rgb(148, 163, 184);
-        ui.heading("❓ SpeechCraft Help — the whole studio, honestly labelled");
-        ui.label(
-            egui::RichText::new(
-                "What is live, what is simulated, and how to get sound in and out. \
-                 Start here if meters move but the room is quiet.",
-            )
-            .color(dim),
-        );
-        ui.add_space(8.0);
-
-        egui::Grid::new("help_grid").num_columns(1).spacing([8.0, 8.0]).show(ui, |ui| {
-            for (title, body) in [
-                (
-                    "1 · Quickstart (60 seconds to live sound)",
-                    "Cockpit → pick Input Device → Start Continuous Mic → speak: VAD flips to \
-                     SPEECH (live), RMS rises, Spectrum follows your voice. Still flat? See §8. \
-                     Prosody tab → Test Tone / Speak Text → listen on speakers. Still silent? See §8. \
-                     Voice Bus → type `fritz gpu status` → Dispatch. Help → Settings → Save.",
-                ),
-                (
-                    "2 · Microphone (real path)",
-                    "CPAL WASAPI input → mono downmix → 16 kHz resample → shared Arc ring buffer \
-                     (10 s) → per-frame poll: VAD RMS, 48-bin spectrum, wake-energy. The LIVE MIC \
-                     badge shows the device + buffered sample count. When the mic is OFF the \
-                     visualizers show a labelled SIMULATED IDLE placeholder — never fake live data.",
-                ),
-                (
-                    "3 · Meters (what each shows)",
-                    "Spectrum: live 48-bin magnitudes from the mic when capturing, idle wobble otherwise. \
-                     Oscilloscope: amplitude follows live RMS (shape is illustrative until a raw-PCM \
-                     trace lands). VU: segment count = live level × zoom. RMS text is always live. \
-                     Keyword Match % is the wake matcher confidence on the last window.",
-                ),
-                (
-                    "4 · Wake words (wakeywakey, hey_jarvis, alexa, hey_mycroft)",
-                    "VAD gates the matcher; sensitivity slider = permissiveness; VAD threshold = \
-                     energy floor. Live state line shows Dormant / ListeningForWake / \
-                     AwakeCapturingCommand / Sleeping. Simulate buttons are test-only; the live path \
-                     updates automatically while capturing. Tune in Settings → Wake Word.",
-                ),
-                (
-                    "5 · Voice bus + AI (typed today, spoken tomorrow)",
-                    "Utterance box → intent parse (fritz/codercraft/robotcraft/calibre/plexy/…) → \
-                     local fallback reply, or live-router reply when Probe says ROUTER LIVE \
-                     (fleet-agent 10996 /api/voice/intent). Provider dropdowns (Whisper/FunASR/Sherpa, \
-                     Kokoro/Qwen3/Hume/ElevenLabs/Gemini) are recorded + reported over MCP; live \
-                     streaming transcription/voices need those sidecars — the studio never pretends \
-                     typed text is a transcript.",
-                ),
-                (
-                    "6 · Prosody + speakers (real output)",
-                    "Pitch (±12 st), rate (0.5–2×), warmth, breathiness, gravity shape a local \
-                     formant synth, mastered to −16 LUFS (EBU R128). Speaker dropdown enumerates real \
-                     OS outputs; Test Tone / Speak Text plays via CPAL. Status says Active Output or \
-                     names the exact OS error. Timeline Play Clip uses the same path.",
-                ),
-                (
-                    "7 · Timeline (−16 LUFS broadcast master)",
-                    "Add paragraphs → per-clip synth at current prosody → Play Clip to audition → \
-                     Export Broadcast Master writes speechcraft_master_output.wav (16-bit PCM, mono, \
-                     16 kHz, loudness-normalized). Duration estimate ≈ 400 ms/word until rendered.",
-                ),
-                (
-                    "8 · Voiceprints (biometrics, honestly labelled)",
-                    "32-dim RMS/ZCR embeddings, cosine similarity, threshold 0.72. Synthetic Match = \
-                     lab self-test (never auth). Verify Live Mic = last 1 s of REAL mic buffer vs the \
-                     profile. For real enrollment speak 2–3 s with the mic on, then use the enrolled \
-                     profile the same way. Short/quiet buffers are refused with a message.",
-                ),
-                (
-                    "9 · Settings (persisted)",
-                    "Audio in/out, VAD + sensitivity, keyword/greeting/sleep/listen-window, router URL \
-                     + speak-reply, STT/TTS providers, locale (7), theme, zoom. 💾 Save writes \
-                     speechcraft-settings.json and applies to the engine + MCP GetSettings.",
-                ),
-                (
-                    "10 · MCP + ports (agent surface)",
-                    "Port 14132 MCP: status, list_audio_devices, list_output_devices, configure_wake, \
-                     route_intent, synthesize (+play_audio), export_wav, verify_voiceprint, \
-                     list_voiceprints, timeline_manage, get_settings, probe_router. Voice-bus router: \
-                     127.0.0.1:10996 /api/voice/intent. Probe card shows LIVE vs LOCAL-FALLBACK.",
-                ),
-                (
-                    "11 · Troubleshooting (read before filing a bug)",
-                    "Meters frozen at 0: mic is off or OS blocked it — Start Mic, check Windows \
-                     Settings → Privacy → Microphone, Refresh Devices. VAD never green: lower VAD \
-                     threshold, raise mic gain, move closer. No speakers: empty output list = OS reports \
-                     none; check Sound settings, then Test Tone for the exact error. Router FALLBACK: \
-                     fleet-agent not running on 10996 — start it or keep local fallback. Distorted \
-                     synth: lower warmth/gravity, keep rate near 1.0.",
-                ),
-            ] {
-                egui::Frame::group(ui.style())
-                    .fill(Color32::from_rgb(15, 23, 42))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(37, 52, 77)))
-                    .show(ui, |ui| {
-                        ui.heading(egui::RichText::new(title).color(cyan).size(14.0));
-                        ui.label(egui::RichText::new(body).color(Color32::from_rgb(226, 232, 240)));
-                    });
-                ui.end_row();
-            }
-        });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Honesty rule: ").color(gold).strong());
-            ui.label(
-                egui::RichText::new(
-                    "anything labelled LIVE comes from the OS device; anything labelled \
-                     SIMULATED/SYNTHETIC/IDLE never pretends to be a microphone, speaker, \
-                     transcript, or enrolled voice.",
-                )
-                .color(dim),
-            );
-        });
     }
 }
 
@@ -2260,6 +2143,7 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             craft_biz_ui::theme::install_fonts(&cc.egui_ctx);
+            cc.egui_ctx.set_zoom_factor(app.ui_zoom);
             Ok(Box::new(app))
         }),
     )
@@ -2308,7 +2192,9 @@ mod tests {
 
     #[test]
     fn tofu_glyph_guard_on_craft_ui_modules() {
-        let sources: [(&str, &str); 7] = [
+        let sources: [(&str, &str); 9] = [
+            ("main.rs", include_str!("main.rs")),
+            ("layout.rs", include_str!("layout.rs")),
             ("dashboard_ui.rs", include_str!("dashboard_ui.rs")),
             ("live_ui.rs", include_str!("live_ui.rs")),
             ("local_ui.rs", include_str!("local_ui.rs")),
