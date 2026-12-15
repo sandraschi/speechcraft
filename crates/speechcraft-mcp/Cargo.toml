@@ -14,6 +14,7 @@ speechcraft-core = { path = "../speechcraft-core" }
 speechcraft-dsp = { path = "../speechcraft-dsp" }
 speechcraft-local = { path = "../speechcraft-local" }
 databasecraft-store.workspace = true
+craft-ai-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

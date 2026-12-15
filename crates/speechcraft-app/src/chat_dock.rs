@@ -51,6 +51,8 @@ pub struct ChatDock {
     pub show_prompt: bool,
     pub last_prompt: String,
     pub auto_speak: bool,
+    pub tools_enabled: bool,
+    pub pending_speak: Option<String>,
     pub save_transcripts: bool,
     pub cloud_confirmed: bool,
     pub error: Option<String>,
@@ -67,6 +69,8 @@ impl Default for ChatDock {
             show_prompt: false,
             last_prompt: String::new(),
             auto_speak: false,
+            tools_enabled: true,
+            pending_speak: None,
             save_transcripts: true,
             cloud_confirmed: false,
             error: None,
@@ -99,6 +103,11 @@ impl ChatDock {
                     if self.save_transcripts {
                         append_transcript("assistant", &reply);
                     }
+                    if self.tools_enabled {
+                        if let Some(to_say) = extract_speak_request(&reply) {
+                            self.pending_speak = Some(to_say);
+                        }
+                    }
                     if self.auto_speak {
                         speak_async(reply.clone());
                     }
@@ -111,16 +120,23 @@ impl ChatDock {
         }
     }
 
-    fn build_preprompt(live_summary: &str, extra: &str) -> String {
+    fn build_preprompt(&self, live_summary: &str, extra: &str) -> String {
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let tool_clause = if self.tools_enabled {
+            "- If the user asks you to speak something aloud, include a line `[TOOL:speak] <text>` and the app will show a confirm card before speaking.\n"
+        } else {
+            "- Tools are currently OFF: answer in text only.\n"
+        };
         let mut p = format!(
             "You are the built-in studio assistant inside SpeechCraft v{} (date: {today}).\n\
              Rules:\n\
-             - Answer concisely from the live SpeechCraft status below.\n\
+             - Answer concisely from the bundled skill and live SpeechCraft status below.\n\
              - Say clearly when you do not know; never invent model metrics or device names.\n\
-             - Help with Gemini 4 Live, Gemini 3.8 Flash TTS, local sherpa-onnx wake/STT, prosody sculpting, and spoken mastering.\n\n\
+             {tool_clause}\n\
+             Bundled Skill (speechcraft-workflow):\n{}\n\n\
              Live Studio State:\n{live_summary}\n",
-            speechcraft_core::APP_VERSION
+            speechcraft_core::APP_VERSION,
+            crate::help_center::WORKFLOW_SKILL_MD
         );
         if !extra.trim().is_empty() {
             p.push_str("\nUser Instructions:\n");
@@ -139,7 +155,7 @@ impl ChatDock {
             self.error = Some("Confirm cloud data notice above before first send.".into());
             return;
         }
-        let preprompt = Self::build_preprompt(live_summary, &llm.extra_prompt);
+        let preprompt = self.build_preprompt(live_summary, &llm.extra_prompt);
         self.last_prompt = preprompt.clone();
         self.error = None;
         self.last_user_msg = Some(text.clone());
@@ -214,9 +230,10 @@ impl ChatDock {
                         self.show_prompt = !self.show_prompt;
                         if self.last_prompt.is_empty() {
                             self.last_prompt =
-                                Self::build_preprompt(live_summary, &llm.extra_prompt);
+                                self.build_preprompt(live_summary, &llm.extra_prompt);
                         }
                     }
+                    ui.checkbox(&mut self.tools_enabled, "Tools");
                     ui.checkbox(&mut self.auto_speak, "Auto-Speak");
                     if ui.small_button("Clear").clicked() {
                         self.clear();
@@ -329,6 +346,32 @@ impl ChatDock {
                                     self.rx = None;
                                 }
                             });
+                        }
+
+                        if let Some(to_say) = self.pending_speak.clone() {
+                            egui::Frame::group(ui.style())
+                                .fill(skin.accent_b.gamma_multiply(0.14))
+                                .stroke(egui::Stroke::new(1.0, skin.accent_b))
+                                .show(ui, |ui| {
+                                    ui.strong(
+                                        RichText::new("Confirm Tool: speechcraft_speak")
+                                            .color(skin.accent_b)
+                                            .size(12.5),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!("Speak aloud: \"{to_say}\""))
+                                            .size(12.0),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("Allow once").clicked() {
+                                            speak_async(to_say);
+                                            self.pending_speak = None;
+                                        }
+                                        if ui.small_button("Deny").clicked() {
+                                            self.pending_speak = None;
+                                        }
+                                    });
+                                });
                         }
 
                         if let Some(err) = self.error.clone() {
@@ -583,4 +626,16 @@ pub fn send_llm_turn(
                 .ok_or_else(|| "Model returned an empty reply.".into())
         }
     }
+}
+
+fn extract_speak_request(reply: &str) -> Option<String> {
+    for line in reply.lines() {
+        if let Some(rest) = line.trim().strip_prefix("[TOOL:speak]") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }

@@ -81,9 +81,16 @@ impl LlmSettingsPanel {
             self.busy_label = None;
             match res {
                 LlmJobResult::Models(Ok(list)) => {
-                    self.models = list;
+                    // Exclude embed-only models (CRAFT_ONE_SHOT_SCAFFOLD_STANDARD sec. 8.4)
+                    self.models = list
+                        .into_iter()
+                        .filter(|m| {
+                            let l = m.to_ascii_lowercase();
+                            !(l.contains("embed") || l.starts_with("bge-") || l.starts_with("e5-"))
+                        })
+                        .collect();
                     self.models_error = None;
-                    self.status_note = Some(format!("Loaded {} model(s).", self.models.len()));
+                    self.status_note = Some(format!("Loaded {} chat model(s).", self.models.len()));
                 }
                 LlmJobResult::Models(Err(e)) => {
                     self.models.clear();
@@ -452,6 +459,27 @@ impl LlmSettingsPanel {
                             .desired_rows(3)
                             .desired_width(f32::INFINITY),
                     );
+                });
+
+                ui.add_space(8.0);
+
+                // Agentic DE Coop (MCP) Card
+                skin_card(ui, skin, |ui| {
+                    ui.strong(RichText::new("Agentic DE Coop (MCP)").color(skin.accent_a));
+                    ui.label(
+                        RichText::new(
+                            "Claude Desktop, Cursor, Antigravity, or any MCP client can drive SpeechCraft over stdio (22 tools + skill:// resources).",
+                        )
+                        .color(skin.text_secondary),
+                    );
+                    let snippet = r#"{"mcpServers":{"speechcraft":{"command":"speechcraft-mcp","args":["--mcp"]}}}"#;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(snippet).monospace().size(11.5));
+                        if ui.small_button("Copy MCP Config").clicked() {
+                            ui.ctx().copy_text(snippet.to_string());
+                            self.status_note = Some("Copied MCP stdio config to clipboard.".into());
+                        }
+                    });
                 });
             });
     }

@@ -16,6 +16,7 @@ use std::io::{BufRead, Write};
 
 use speechcraft_mcp::serve;
 
+mod llm_tools;
 mod local_cli;
 
 #[derive(Parser, Debug)]
@@ -70,7 +71,7 @@ struct Args {
 }
 
 pub fn tools_list() -> Value {
-    json!([
+    let mut list = json!([
         {
             "name": "speechcraft_speak",
             "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS. Returns when it has been spoken. Changes nothing but sound.",
@@ -222,7 +223,11 @@ pub fn tools_list() -> Value {
                 "properties": {}
             }
         }
-    ])
+    ]);
+    if let Some(arr) = list.as_array_mut() {
+        arr.extend(llm_tools::extra_tool_schemas());
+    }
+    list
 }
 
 pub fn call_tool(
@@ -419,7 +424,13 @@ pub fn call_tool(
                 _ => engine.dispatch(Command::ListTimelineItems, store),
             }
         }
-        unknown => json!({ "success": false, "error": format!("Unknown tool '{unknown}'") }),
+        unknown => {
+            if let Some(res) = llm_tools::try_call_tool(unknown, args) {
+                res
+            } else {
+                json!({ "success": false, "error": format!("Unknown tool '{unknown}'") })
+            }
+        }
     }
 }
 
@@ -461,7 +472,8 @@ fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
                     "result": {
                         "protocolVersion": "2026-07-28",
                         "capabilities": {
-                            "tools": { "listChanged": false }
+                            "tools": { "listChanged": false },
+                            "resources": { "listChanged": false }
                         },
                         "serverInfo": {
                             "name": "speechcraft",
@@ -488,6 +500,34 @@ fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
                         "tools": tools_list()
                     }
                 })
+            }
+            "resources/list" => {
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "resources": llm_tools::resources_list()
+                    }
+                })
+            }
+            "resources/read" => {
+                let uri = req
+                    .get("params")
+                    .and_then(|p| p.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("");
+                match llm_tools::read_resource(uri) {
+                    Ok(contents) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "contents": contents }
+                    }),
+                    Err((code, message)) => json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "error": { "code": code, "message": message }
+                    }),
+                }
             }
             "tools/call" => {
                 let params = req.get("params").cloned().unwrap_or(Value::Null);
