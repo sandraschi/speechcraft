@@ -120,6 +120,13 @@ pub struct SpeechCraftApp {
 
     // Timeline editor
     pub new_paragraph_text: String,
+    pub timeline_use_gemini_tts: bool,
+    pub timeline_voice_idx: usize,
+    pub timeline_style: String,
+    timeline_rx: Option<std::sync::mpsc::Receiver<String>>,
+
+    // Settings Gemini key input (never persisted to JSON; stored in Windows Credential Manager)
+    pub settings_gemini_key: String,
 
     // Gemini 4 Live desktop tab
     pub gemini_live: live_ui::GeminiLivePanel,
@@ -236,6 +243,11 @@ impl SpeechCraftApp {
         }
 
         let layout = layout::LayoutState::load();
+        let default_voice_idx = speechcraft_core::speak::VOICES
+            .iter()
+            .position(|v| v.name == speechcraft_core::speak::DEFAULT_VOICE)
+            .unwrap_or(0);
+        let gemini_ready = speechcraft_core::speak::key_source() != "missing";
 
         Ok(Self {
             store,
@@ -284,6 +296,11 @@ impl SpeechCraftApp {
             viz_mode: VisualizerMode::Spectrum,
             anim_phase: 0.0,
             new_paragraph_text: String::new(),
+            timeline_use_gemini_tts: gemini_ready,
+            timeline_voice_idx: default_voice_idx,
+            timeline_style: "clear, natural studio narration".to_string(),
+            timeline_rx: None,
+            settings_gemini_key: String::new(),
             gemini_live: live_ui::GeminiLivePanel::default(),
             local_listener: local_ui::LocalListenerPanel::default(),
             skin: SkinState::load("speechcraft"),
@@ -945,6 +962,11 @@ impl eframe::App for SpeechCraftApp {
                         }) => {
                             self.local_listener
                                 .start_model_download(include_sense_voice, &mut self.status_msg);
+                        }
+                        Some(dashboard_ui::DashboardAction::RefreshGeminiKey) => {
+                            self.gemini_live.key_source = speechcraft_core::speak::key_source();
+                            self.status_msg =
+                                format!("Gemini API key source: {}", self.gemini_live.key_source);
                         }
                         None => {}
                     }
@@ -1653,11 +1675,64 @@ impl SpeechCraftApp {
     }
 
     fn render_spoken_timeline(&mut self, ui: &mut egui::Ui) {
+        if let Some(rx) = &self.timeline_rx {
+            if let Ok(msg) = rx.try_recv() {
+                self.timeline_rx = None;
+                self.status_msg = msg;
+            }
+        }
+        let timeline_busy = self.timeline_rx.is_some();
+        if timeline_busy {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(80));
+        }
+
         let palette = self.skin.palette();
         let loc = self.locale;
         ui.heading(i18n::t(I18nKey::SpokenTimeline, loc));
         ui.label("Paragraph-by-paragraph multitrack audiobook and voiceover mastering timeline.");
-        ui.add_space(12.0);
+        ui.add_space(8.0);
+
+        // Voice Engine Selector Card (Gemini 3.8 TTS vs Local Parametric Tone)
+        egui::Frame::group(ui.style())
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(egui::RichText::new("Voice Engine:").color(palette.accent_a));
+                    ui.selectable_value(&mut self.timeline_use_gemini_tts, true, "Gemini 3.8 TTS");
+                    ui.selectable_value(&mut self.timeline_use_gemini_tts, false, "Local Tone");
+                    if self.timeline_use_gemini_tts {
+                        ui.separator();
+                        let cur_voice = speechcraft_core::speak::VOICES
+                            .get(self.timeline_voice_idx)
+                            .map(|v| format!("{} ({})", v.name, v.character))
+                            .unwrap_or_else(|| speechcraft_core::speak::DEFAULT_VOICE.to_string());
+                        egui::ComboBox::from_id_salt("timeline_gemini_voice")
+                            .selected_text(cur_voice)
+                            .show_ui(ui, |ui| {
+                                for (i, v) in speechcraft_core::speak::VOICES.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.timeline_voice_idx,
+                                        i,
+                                        format!("{} - {} ({})", v.name, v.gender, v.character),
+                                    );
+                                }
+                            });
+                        ui.label("Style:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.timeline_style)
+                                .desired_width(210.0)
+                                .hint_text("e.g. warm, dramatic, slow"),
+                        );
+                    }
+                    if timeline_busy {
+                        ui.spinner();
+                        ui.label("Synthesizing...");
+                    }
+                });
+            });
+        ui.add_space(8.0);
 
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.new_paragraph_text);
@@ -1725,61 +1800,168 @@ impl SpeechCraftApp {
 
         if let Some(i) = play_idx {
             if let Some(item) = self.engine.timeline.get(i) {
-                let clip = self.engine.synth.synthesize(
-                    &item.raw_text,
-                    &item.speaker_voice_id,
-                    item.prosody.pitch_semitones,
-                    item.prosody.rate_multiplier,
-                    item.prosody.warmth,
-                    item.prosody.breathiness,
-                    item.prosody.gravity,
-                    item.target_lufs,
-                );
-                let played = self.engine.synth.play_samples(&clip.pcm_samples).is_ok();
-                self.status_msg = format!(
-                    "Clip #{}: {:.2}s, {:.1} LUFS ({})",
-                    i + 1,
-                    clip.duration_ms as f32 / 1000.0,
-                    clip.integrated_lufs,
-                    if played {
-                        "Active Output - heard on speakers"
-                    } else {
-                        "No output device - buffered only"
+                if self.timeline_use_gemini_tts {
+                    if !timeline_busy {
+                        let voice = speechcraft_core::speak::VOICES
+                            .get(self.timeline_voice_idx)
+                            .map(|v| v.name.to_string())
+                            .unwrap_or_else(|| speechcraft_core::speak::DEFAULT_VOICE.to_string());
+                        let style = self.timeline_style.trim().to_string();
+                        let req = speechcraft_core::speak::SpeakRequest {
+                            text: item.raw_text.clone(),
+                            voice: Some(voice.clone()),
+                            style: if style.is_empty() { None } else { Some(style) },
+                            model: None,
+                        };
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.timeline_rx = Some(rx);
+                        self.status_msg =
+                            format!("Clip #{}: speaking via Gemini 3.8 TTS ({voice})...", i + 1);
+                        let _ = std::thread::Builder::new()
+                            .name("speechcraft-timeline-play".to_string())
+                            .spawn(move || {
+                                let msg = match speechcraft_core::speak::speaker().say(&req) {
+                                    Ok(v) => {
+                                        let secs = v["seconds"].as_f64().unwrap_or(0.0);
+                                        format!(
+                                            "Clip #{}: spoke with Gemini 3.8 ({voice}, {secs:.1}s)",
+                                            i + 1
+                                        )
+                                    }
+                                    Err(e) => format!("Clip #{} Gemini TTS failed: {e}", i + 1),
+                                };
+                                let _ = tx.send(msg);
+                            });
                     }
-                );
+                } else {
+                    let clip = self.engine.synth.synthesize(
+                        &item.raw_text,
+                        &item.speaker_voice_id,
+                        item.prosody.pitch_semitones,
+                        item.prosody.rate_multiplier,
+                        item.prosody.warmth,
+                        item.prosody.breathiness,
+                        item.prosody.gravity,
+                        item.target_lufs,
+                    );
+                    let played = self.engine.synth.play_samples(&clip.pcm_samples).is_ok();
+                    self.status_msg = format!(
+                        "Clip #{}: {:.2}s, {:.1} LUFS ({})",
+                        i + 1,
+                        clip.duration_ms as f32 / 1000.0,
+                        clip.integrated_lufs,
+                        if played {
+                            "Active Output - heard on speakers"
+                        } else {
+                            "No output device - buffered only"
+                        }
+                    );
+                }
             }
         }
 
         if ui
-            .button(i18n::t(I18nKey::ExportBroadcastMaster, loc))
+            .add_enabled(
+                !timeline_busy && !self.engine.timeline.is_empty(),
+                egui::Button::new(i18n::t(I18nKey::ExportBroadcastMaster, loc)),
+            )
             .clicked()
         {
-            let mut total_samples = Vec::new();
-            for item in &self.engine.timeline {
-                let clip = self.engine.synth.synthesize(
-                    &item.raw_text,
-                    &item.speaker_voice_id,
-                    item.prosody.pitch_semitones,
-                    item.prosody.rate_multiplier,
-                    item.prosody.warmth,
-                    item.prosody.breathiness,
-                    item.prosody.gravity,
-                    item.target_lufs,
+            if self.timeline_use_gemini_tts {
+                let voice = speechcraft_core::speak::VOICES
+                    .get(self.timeline_voice_idx)
+                    .map(|v| v.name.to_string())
+                    .unwrap_or_else(|| speechcraft_core::speak::DEFAULT_VOICE.to_string());
+                let style = self.timeline_style.trim().to_string();
+                let texts: Vec<String> = self
+                    .engine
+                    .timeline
+                    .iter()
+                    .map(|item| item.raw_text.clone())
+                    .collect();
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.timeline_rx = Some(rx);
+                self.status_msg = format!(
+                    "Rendering {} paragraph(s) via Gemini 3.8 TTS ({voice})...",
+                    texts.len()
                 );
-                total_samples.extend_from_slice(&clip.pcm_samples);
+                let _ = std::thread::Builder::new()
+                    .name("speechcraft-timeline-export".to_string())
+                    .spawn(move || {
+                        let mut total_samples: Vec<f32> = Vec::new();
+                        let mut sample_rate = 24_000u32;
+                        for (idx, text) in texts.iter().enumerate() {
+                            let req = speechcraft_core::speak::SpeakRequest {
+                                text: text.clone(),
+                                voice: Some(voice.clone()),
+                                style: if style.is_empty() {
+                                    None
+                                } else {
+                                    Some(style.clone())
+                                },
+                                model: None,
+                            };
+                            match speechcraft_core::speak::synthesize(&req) {
+                                Ok(speech) => {
+                                    if idx == 0 && speech.sample_rate > 0 {
+                                        sample_rate = speech.sample_rate;
+                                    }
+                                    total_samples.extend_from_slice(&speech.samples);
+                                    // Add a short 250ms breath pause between paragraphs.
+                                    let pause = (sample_rate / 4) as usize;
+                                    total_samples.resize(total_samples.len() + pause, 0.0);
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(format!(
+                                        "Gemini master export failed on paragraph #{}: {e}",
+                                        idx + 1
+                                    ));
+                                    return;
+                                }
+                            }
+                        }
+                        let wav = speechcraft_dsp::AcousticSynthesizer::export_wav_bytes(
+                            &total_samples,
+                            sample_rate,
+                        );
+                        let path = "speechcraft_master_output.wav";
+                        let msg = match std::fs::write(path, &wav) {
+                            Ok(()) => format!(
+                                "Gemini 3.8 master saved to {path} ({} bytes, {sample_rate} Hz, {voice})",
+                                wav.len()
+                            ),
+                            Err(e) => format!("Could not write {path}: {e}"),
+                        };
+                        let _ = tx.send(msg);
+                    });
+            } else {
+                let mut total_samples = Vec::new();
+                for item in &self.engine.timeline {
+                    let clip = self.engine.synth.synthesize(
+                        &item.raw_text,
+                        &item.speaker_voice_id,
+                        item.prosody.pitch_semitones,
+                        item.prosody.rate_multiplier,
+                        item.prosody.warmth,
+                        item.prosody.breathiness,
+                        item.prosody.gravity,
+                        item.target_lufs,
+                    );
+                    total_samples.extend_from_slice(&clip.pcm_samples);
+                }
+                let wav = speechcraft_dsp::AcousticSynthesizer::export_wav_bytes(
+                    &total_samples,
+                    speechcraft_dsp::SAMPLE_RATE_16K,
+                );
+                let path = "speechcraft_master_output.wav";
+                self.status_msg = match std::fs::write(path, &wav) {
+                    Ok(()) => format!(
+                        "Broadcast master saved to {path} ({} bytes, -16.0 LUFS EBU R128)",
+                        wav.len()
+                    ),
+                    Err(e) => format!("Could not write {path}: {e}"),
+                };
             }
-            let wav = speechcraft_dsp::AcousticSynthesizer::export_wav_bytes(
-                &total_samples,
-                speechcraft_dsp::SAMPLE_RATE_16K,
-            );
-            let path = "speechcraft_master_output.wav";
-            self.status_msg = match std::fs::write(path, &wav) {
-                Ok(()) => format!(
-                    "Broadcast master saved to {path} ({} bytes, -16.0 LUFS EBU R128)",
-                    wav.len()
-                ),
-                Err(e) => format!("Could not write {path}: {e}"),
-            };
         }
     }
 
@@ -2056,6 +2238,70 @@ impl SpeechCraftApp {
                     .size(11.0)
                     .color(dim),
                 );
+            });
+        ui.add_space(8.0);
+
+        // Gemini API Key (Windows Credential Manager)
+        egui::Frame::group(ui.style())
+            .fill(palette.card_fill)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
+            .show(ui, |ui| {
+                ui.heading(egui::RichText::new("Gemini API Key (Credential Manager)").color(cyan));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Active source: {}", self.gemini_live.key_source));
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(
+                            "Powers Gemini 4 Live Audio/Video and Gemini 3.8 Flash TTS. Stored in Windows Credential Manager (never in JSON).",
+                        )
+                        .size(11.0)
+                        .color(dim),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.settings_gemini_key)
+                            .password(true)
+                            .desired_width(300.0)
+                            .hint_text("Paste Gemini API key"),
+                    );
+                    if ui
+                        .add_enabled(
+                            !self.settings_gemini_key.trim().is_empty(),
+                            egui::Button::new("Store Key"),
+                        )
+                        .clicked()
+                    {
+                        let trimmed = self.settings_gemini_key.trim().to_string();
+                        match speechcraft_core::speak::set_key(&trimmed) {
+                            Ok(()) => {
+                                self.settings_gemini_key.clear();
+                                self.gemini_live.key_source = speechcraft_core::speak::key_source();
+                                self.status_msg = format!(
+                                    "Gemini API key stored (source: {}).",
+                                    self.gemini_live.key_source
+                                );
+                            }
+                            Err(e) => {
+                                self.status_msg = format!("Failed to store Gemini key: {e}");
+                            }
+                        }
+                    }
+                    if ui.button("Clear Key").clicked() {
+                        match speechcraft_core::speak::set_key("") {
+                            Ok(()) => {
+                                self.gemini_live.key_source = speechcraft_core::speak::key_source();
+                                self.status_msg = format!(
+                                    "Cleared keyring entry (source: {}).",
+                                    self.gemini_live.key_source
+                                );
+                            }
+                            Err(e) => {
+                                self.status_msg = format!("Failed to clear Gemini key: {e}");
+                            }
+                        }
+                    }
+                });
             });
         ui.add_space(8.0);
 

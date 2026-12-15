@@ -8,7 +8,7 @@ use crate::StudioScreen;
 use craft_biz_ui::skins::{luminous_kpi_grid, skin_card, status_led, HeroKpi, SkinPalette};
 use eframe::egui::{self, RichText};
 use speechcraft_core::listen::ModelInventory;
-use speechcraft_core::speak::{speaker, SpeakRequest, DEFAULT_VOICE, VOICES};
+use speechcraft_core::speak::{set_key, speaker, SpeakRequest, DEFAULT_VOICE, VOICES};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
@@ -17,6 +17,8 @@ pub struct DashboardPanel {
     pub voice_idx: usize,
     pub style_text: String,
     pub speak_status: Option<String>,
+    pub gemini_key_input: String,
+    pub gemini_key_msg: Option<String>,
     speak_rx: Option<Receiver<Result<String, String>>>,
 }
 
@@ -31,6 +33,8 @@ impl Default for DashboardPanel {
             voice_idx,
             style_text: "warm, clear, calm".to_string(),
             speak_status: None,
+            gemini_key_input: String::new(),
+            gemini_key_msg: None,
             speak_rx: None,
         }
     }
@@ -39,6 +43,7 @@ impl Default for DashboardPanel {
 pub enum DashboardAction {
     Navigate(StudioScreen),
     InstallLocalModels { include_sense_voice: bool },
+    RefreshGeminiKey,
 }
 
 pub struct DashboardSnapshot<'a> {
@@ -173,6 +178,73 @@ impl DashboardPanel {
                                 }
                             }
                         });
+                    });
+                    ui.add_space(8.0);
+                }
+
+                // First-Run Onboarding Banner: Gemini API Key (Credential Manager, zero terminal)
+                if snap.gemini_key_source == "missing" || self.gemini_key_msg.is_some() {
+                    skin_card(ui, palette, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            status_led(
+                                ui,
+                                if snap.gemini_key_source == "missing" {
+                                    palette.accent_warn
+                                } else {
+                                    palette.accent_ok
+                                },
+                            );
+                            ui.strong(
+                                RichText::new("Gemini API Key (Windows Credential Manager)")
+                                    .color(palette.accent_a),
+                            );
+                            ui.label(
+                                RichText::new(format!("Source: {}", snap.gemini_key_source))
+                                    .size(11.5)
+                                    .color(palette.text_secondary),
+                            );
+                        });
+                        if snap.gemini_key_source == "missing" {
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.gemini_key_input)
+                                        .password(true)
+                                        .desired_width(300.0)
+                                        .hint_text("Paste Gemini API key (stored in OS keyring)"),
+                                );
+                                if ui
+                                    .add_enabled(
+                                        !self.gemini_key_input.trim().is_empty(),
+                                        egui::Button::new("Save Key"),
+                                    )
+                                    .clicked()
+                                {
+                                    let trimmed = self.gemini_key_input.trim().to_string();
+                                    match set_key(&trimmed) {
+                                        Ok(()) => {
+                                            self.gemini_key_input.clear();
+                                            self.gemini_key_msg = Some(
+                                                "Gemini key stored in Windows Credential Manager."
+                                                    .to_string(),
+                                            );
+                                            action = Some(DashboardAction::RefreshGeminiKey);
+                                        }
+                                        Err(e) => {
+                                            self.gemini_key_msg =
+                                                Some(format!("Failed to store key: {e}"));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        if let Some(msg) = &self.gemini_key_msg {
+                            ui.label(
+                                RichText::new(msg)
+                                    .size(11.5)
+                                    .color(palette.text_secondary),
+                            );
+                        }
                     });
                     ui.add_space(8.0);
                 }

@@ -8,11 +8,13 @@ use craft_biz_ui::skins::SkinPalette;
 use eframe::egui::{self, Color32};
 use speechcraft_core::listen::{
     model_inventory, model_root, post_intent, run_with_callback, BusIntent, ListenConfig,
-    ModelInventory, SttEngine, DEFAULT_ROUTER_URL,
+    ModelInventory, SttEngine, Transcriber, DEFAULT_ROUTER_URL,
 };
 use speechcraft_core::live::mic;
 use speechcraft_dsp::InputDeviceInfo;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -35,6 +37,10 @@ pub struct LocalListenerPanel {
     pub speak_replies: bool,
     pub selected_mic: Option<String>,
     pub test_transcript: String,
+    pub transcribe_path: String,
+    pub transcribe_output: String,
+    pub transcribe_meta: String,
+    transcribe_rx: Option<Receiver<Result<(String, String), String>>>,
 
     stop_flag: Arc<AtomicBool>,
     shared: Arc<Mutex<SharedEvents>>,
@@ -54,6 +60,10 @@ impl Default for LocalListenerPanel {
             speak_replies: true,
             selected_mic: None,
             test_transcript: "fritz gpu status".to_string(),
+            transcribe_path: String::new(),
+            transcribe_output: String::new(),
+            transcribe_meta: String::new(),
+            transcribe_rx: None,
             stop_flag: Arc::new(AtomicBool::new(false)),
             shared: Arc::new(Mutex::new(SharedEvents::default())),
         }
@@ -187,6 +197,48 @@ impl LocalListenerPanel {
             });
     }
 
+    fn start_file_transcription(&mut self, status_msg: &mut String) {
+        if self.transcribe_rx.is_some() {
+            return;
+        }
+        let raw = self.transcribe_path.trim().trim_matches('"').to_string();
+        if raw.is_empty() {
+            *status_msg = "Enter or drop a .wav file path first.".to_string();
+            return;
+        }
+        let path = PathBuf::from(&raw);
+        let engine = self.engine;
+        let root = model_root();
+        let (tx, rx) = mpsc::channel();
+        self.transcribe_rx = Some(rx);
+        self.transcribe_meta = format!("Transcribing with {}...", engine.name());
+        *status_msg = format!("Transcribing {}...", path.display());
+
+        let _ = std::thread::Builder::new()
+            .name("speechcraft-file-stt".to_string())
+            .spawn(move || {
+                let res = Transcriber::open(&root, engine, 2)
+                    .map_err(|e| format!("model open failed: {e}"))
+                    .and_then(|t| {
+                        t.transcribe_file(&path)
+                            .map_err(|e| format!("transcription failed: {e}"))
+                    })
+                    .map(|tr| {
+                        let lang = if tr.lang.is_empty() {
+                            "auto".to_string()
+                        } else {
+                            tr.lang
+                        };
+                        let meta = format!(
+                            "Engine: {} | Lang: {} | Audio: {:.1}s",
+                            tr.engine, lang, tr.seconds
+                        );
+                        (tr.text, meta)
+                    });
+                let _ = tx.send(res);
+            });
+    }
+
     pub fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -210,7 +262,35 @@ impl LocalListenerPanel {
             self.inventory = model_inventory(&root);
             *status_msg = "Local speech models updated.".to_string();
         }
-        if running || downloading {
+        if let Some(rx) = &self.transcribe_rx {
+            if let Ok(res) = rx.try_recv() {
+                self.transcribe_rx = None;
+                match res {
+                    Ok((text, meta)) => {
+                        self.transcribe_output = text;
+                        self.transcribe_meta = meta;
+                        *status_msg = "Offline file transcription complete.".to_string();
+                    }
+                    Err(e) => {
+                        self.transcribe_meta = format!("Error: {e}");
+                        *status_msg = format!("File transcription failed: {e}");
+                    }
+                }
+            }
+        }
+        // Accept drag-and-drop .wav files onto the window while this tab is open.
+        let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
+        if let Some(first) = dropped.first() {
+            self.transcribe_path = first.display().to_string();
+            *status_msg = format!("Loaded audio file: {}", first.display());
+        }
+        if running || downloading || self.transcribe_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
 
@@ -401,6 +481,92 @@ impl LocalListenerPanel {
                     .strong(),
             );
         }
+
+        // Offline Audio File Transcription Card
+        ui.add_space(8.0);
+        egui::Frame::group(ui.style())
+            .fill(card_fill)
+            .stroke(egui::Stroke::new(1.0, card_stroke))
+            .show(ui, |ui| {
+                let engine_ready = match self.engine {
+                    SttEngine::Parakeet => self.inventory.parakeet,
+                    SttEngine::SenseVoice => self.inventory.sense_voice,
+                    SttEngine::CohereTranscribe => self.inventory.cohere_transcribe,
+                };
+                let busy = self.transcribe_rx.is_some();
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(
+                        egui::RichText::new("Offline Audio File Transcription (.wav)")
+                            .color(accent),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Using {} (drag & drop a .wav file or paste path)",
+                            self.engine.name()
+                        ))
+                        .size(11.5)
+                        .color(palette.text_secondary),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label("WAV Path:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.transcribe_path)
+                            .desired_width(360.0)
+                            .hint_text("C:\\path\\to\\recording.wav"),
+                    );
+                    if busy {
+                        ui.spinner();
+                        ui.label("Transcribing...");
+                    } else if ui
+                        .add_enabled(
+                            engine_ready && !self.transcribe_path.trim().is_empty(),
+                            egui::Button::new("Transcribe File"),
+                        )
+                        .on_disabled_hover_text(
+                            "Select an installed STT engine and enter a .wav path",
+                        )
+                        .clicked()
+                    {
+                        self.start_file_transcription(status_msg);
+                    }
+                    if !self.transcribe_output.is_empty() {
+                        if ui.small_button("Copy").clicked() {
+                            ui.ctx().copy_text(self.transcribe_output.clone());
+                            *status_msg = "Transcript copied to clipboard.".to_string();
+                        }
+                        if ui.small_button("Export .txt").clicked() {
+                            let src = PathBuf::from(self.transcribe_path.trim().trim_matches('"'));
+                            let out_path = src.with_extension("txt");
+                            *status_msg = match std::fs::write(&out_path, &self.transcribe_output) {
+                                Ok(()) => format!("Transcript saved to {}", out_path.display()),
+                                Err(e) => format!("Export failed: {e}"),
+                            };
+                        }
+                    }
+                });
+                if !self.transcribe_meta.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&self.transcribe_meta)
+                            .size(11.0)
+                            .color(palette.text_secondary),
+                    );
+                }
+                if !self.transcribe_output.is_empty() {
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("local_file_transcript_scroll")
+                        .max_height(110.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.transcribe_output)
+                                    .desired_width(f32::INFINITY)
+                                    .desired_rows(3),
+                            );
+                        });
+                }
+            });
 
         ui.add_space(8.0);
         egui::Frame::group(ui.style())

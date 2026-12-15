@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 pub use speechcraft_local::models::{
     inventory as model_inventory, model_root, Inventory as ModelInventory,
 };
-pub use speechcraft_local::stt::Engine as SttEngine;
-use speechcraft_local::stt::{Engine, Transcriber};
+use speechcraft_local::stt::Engine;
+pub use speechcraft_local::stt::{Engine as SttEngine, Transcriber, Transcript};
 use speechcraft_local::vad::Endpointer;
 use speechcraft_local::wake::{WakePhrase, WakeSpotter};
 use std::path::PathBuf;
