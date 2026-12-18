@@ -68,6 +68,11 @@ struct Args {
     /// (an empty line removes it).
     #[arg(long)]
     set_gemini_key: bool,
+
+    /// Read a Fish Audio API key from stdin and keep it in Windows Credential
+    /// Manager (an empty line removes it).
+    #[arg(long)]
+    set_fish_key: bool,
 }
 
 pub fn tools_list() -> Value {
@@ -578,14 +583,20 @@ fn run_mcp_stdio(engine: &mut SpeechCraftEngine, store: &DatabaseStore) {
     }
 }
 
-/// `speechcraft-mcp live-try`: a short manual Gemini Live conversation on this
-/// computer's default microphone and speaker. German test persona, no tools.
+/// `speechcraft-mcp live-try`: a short manual live conversation (Gemini Live
+/// or Fish Audio Realtime1-Mini) on this computer's default microphone and
+/// speaker. German test persona, no tools.
 #[derive(Parser, Debug)]
 #[command(name = "speechcraft-mcp live-try")]
 struct LiveTryArgs {
     /// How long to run, in seconds.
     #[arg(long, default_value_t = 30)]
     seconds: u64,
+
+    /// Service: gemini (Gemini 4 Live, default) or fish (Fish Audio
+    /// Realtime1-Mini via the OpenAI Realtime protocol).
+    #[arg(long, default_value = "gemini")]
+    provider: String,
 
     /// Headphones: the microphone stays open while the model speaks. Without
     /// it (speaker mode) the microphone is gated while he speaks.
@@ -606,9 +617,15 @@ struct LiveTryArgs {
 fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
     use speechcraft_core::live::audio::{AudioIo, CpalAudio, NullAudio};
     use speechcraft_core::live::mic;
-    use speechcraft_core::live::proto::AudioMode;
+    use speechcraft_core::live::proto::{AudioMode, LiveProvider};
     use speechcraft_core::live::session::{manager, LiveStart};
     use std::time::{Duration, Instant};
+
+    let provider = match a.provider.to_ascii_lowercase().as_str() {
+        "gemini" => LiveProvider::Gemini,
+        "fish" | "realtime-1-mini" => LiveProvider::Fish,
+        other => return Err(format!("unknown provider {other}: use gemini or fish").into()),
+    };
 
     let audio: Box<dyn AudioIo> = if a.no_audio {
         Box::new(NullAudio)
@@ -634,6 +651,7 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             AudioMode::Speaker
         },
+        provider,
         input_device: None,
         thinking_level: None,
         translation: None,
@@ -643,7 +661,8 @@ fn live_try(a: &LiveTryArgs) -> Result<(), Box<dyn std::error::Error>> {
     let m = manager();
     let id = m.start(start, audio).map_err(|e| e.to_string())?;
     eprintln!(
-        "[live-try] session {id} for {} s ({} mode); speak now",
+        "[live-try] session {id} on {} for {} s ({} mode); speak now",
+        provider.label(),
         a.seconds,
         if a.headphones {
             "headphones"
@@ -699,6 +718,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "{}",
             json!({ "success": true, "key": speechcraft_core::speak::key_source() })
+        );
+        return Ok(());
+    }
+
+    if args.set_fish_key {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        speechcraft_core::speak::set_fish_key(line.trim())?;
+        println!(
+            "{}",
+            json!({ "success": true, "key": speechcraft_core::speak::fish_key_source() })
         );
         return Ok(());
     }

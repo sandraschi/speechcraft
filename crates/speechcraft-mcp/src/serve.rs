@@ -7,9 +7,10 @@
 //! - `POST /api/v1/tts`     same body, returns `audio/wav` without playing
 //! - `POST /api/v1/stop`    stops what is being said
 //!
-//! Live voice sessions (Gemini Live, one at a time; OrganCraft is the first client):
+//! Live voice sessions (Gemini Live or Fish Audio Realtime1-Mini via
+//! `provider: "fish"`, one at a time; OrganCraft is the first client):
 //!
-//! - `POST /api/v1/live/start`   `LiveStart` JSON; answers at once with 202 `{success, session_id, since}`
+//! - `POST /api/v1/live/start`   `LiveStart` JSON (`provider` optional, default `gemini`); answers at once with 202 `{success, session_id, since}`
 //!   and then opens audio and connects; the events from `since` on show `session started` or
 //!   `error` + `session ended`. 409 `{success, error, owner}` when a session runs, 400 bad body,
 //!   503 no key. Microphone: `input_device` in the body, else env `SPEECHCRAFT_LIVE_MIC`, else

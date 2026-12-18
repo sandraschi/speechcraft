@@ -10,7 +10,7 @@ use craft_biz_ui::skins::SkinPalette;
 use eframe::egui::{self, Color32};
 use speechcraft_core::live::audio::CpalAudio;
 use speechcraft_core::live::mic;
-use speechcraft_core::live::proto::{AudioMode, ThinkingLevel, TranslationConfig};
+use speechcraft_core::live::proto::{AudioMode, LiveProvider, ThinkingLevel, TranslationConfig};
 use speechcraft_core::live::session::{
     manager, LiveContextUpdate, LiveStart, LiveUpdate, OpenedAudio, DEFAULT_MODEL, DEFAULT_VOICE,
     TRANSLATE_MODEL,
@@ -244,6 +244,7 @@ impl GeminiLivePanel {
             tool_port: 0,
             allowed_tools: Vec::new(),
             audio_mode: self.audio_mode,
+            provider: LiveProvider::Gemini,
             input_device: wanted_mic.clone(),
             thinking_level,
             translation,
