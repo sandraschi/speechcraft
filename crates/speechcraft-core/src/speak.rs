@@ -19,6 +19,7 @@ pub const DEFAULT_VOICE: &str = "Kore";
 const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 const KEYRING_SERVICE: &str = "speechcraft";
 const KEYRING_USER: &str = "gemini";
+const KEYRING_USER_FISH: &str = "fish";
 
 /// A Gemini prebuilt voice: name, gender, one-word character (Google's own descriptions).
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -138,6 +139,46 @@ pub(crate) fn api_key() -> Result<String, String> {
         .ok_or_else(|| {
             err("no Gemini key: run `speechcraft-mcp --set-gemini-key` (Credential Manager) or set GOOGLE_API_KEY")
         })
+}
+
+/// Where the Fish Audio key comes from, without revealing it.
+pub fn fish_key_source() -> &'static str {
+    if fish_stored_key().is_some() {
+        "credential_store"
+    } else if env_key("FISH_API_KEY").is_some() {
+        "FISH_API_KEY"
+    } else {
+        "missing"
+    }
+}
+
+fn fish_stored_key() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER_FISH)
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+}
+
+pub(crate) fn fish_api_key() -> Result<String, String> {
+    fish_stored_key()
+        .or_else(|| env_key("FISH_API_KEY"))
+        .ok_or_else(|| {
+            err("no Fish Audio key: set FISH_API_KEY or run `speechcraft-mcp --set-fish-key` (Credential Manager)")
+        })
+}
+
+/// Store the Fish Audio key in Windows Credential Manager; an empty key removes it.
+pub fn set_fish_key(key: &str) -> Result<(), String> {
+    let entry =
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER_FISH).map_err(|e| e.to_string())?;
+    if key.trim().is_empty() {
+        return match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    entry.set_password(key.trim()).map_err(|e| e.to_string())
 }
 
 /// Store the key in Windows Credential Manager; an empty key removes it.

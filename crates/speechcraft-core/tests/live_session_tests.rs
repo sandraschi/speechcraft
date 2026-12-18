@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 use speechcraft_core::live::audio::AudioFailure;
 use speechcraft_core::live::audio::AudioIo;
-use speechcraft_core::live::proto::{AudioMode, LiveTool};
+use speechcraft_core::live::proto::{AudioMode, LiveProvider, LiveTool};
 use speechcraft_core::live::relay::DENIED;
 use speechcraft_core::live::session::{LiveStart, LiveUpdate, Manager, OpenedAudio, StartError};
 use std::collections::VecDeque;
@@ -173,6 +173,7 @@ fn req(app: &str, endpoint: String, port: u16, allowed: &[&str]) -> LiveStart {
         tool_port: port,
         allowed_tools: allowed.iter().map(|s| s.to_string()).collect(),
         audio_mode: AudioMode::Headphones,
+        provider: LiveProvider::Gemini,
         input_device: None,
         thinking_level: None,
         translation: None,
@@ -979,6 +980,7 @@ fn live_google_thinking_context_video_roundtrip() {
         tool_port: 0,
         allowed_tools: Vec::new(),
         audio_mode: AudioMode::Headphones,
+        provider: LiveProvider::Gemini,
         input_device: None,
         thinking_level: Some(ThinkingLevel::Low),
         translation: None,

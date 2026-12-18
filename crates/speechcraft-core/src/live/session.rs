@@ -11,8 +11,9 @@
 use super::audio::{AudioFailure, AudioIo};
 use super::events::{EventLog, LiveEvent};
 use super::proto::{
-    endpoint_url, AudioMode, LiveConfig, LiveTool, ThinkingLevel, TranslationConfig,
+    endpoint_url, AudioMode, LiveConfig, LiveProvider, LiveTool, ThinkingLevel, TranslationConfig,
 };
+use super::proto_openai;
 use super::worker::{self, Conn, Worker, WorkerInit};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -38,6 +39,10 @@ pub struct LiveStart {
     pub tool_port: u16,
     pub allowed_tools: Vec<String>,
     pub audio_mode: AudioMode,
+    /// Real-time service: `gemini` (default, Gemini Live) or `fish`
+    /// (Fish Audio Realtime1-Mini / any OpenAI-Realtime endpoint).
+    #[serde(default)]
+    pub provider: LiveProvider,
     /// Microphone to use (part of its name, case ignored); see `live::mic`.
     #[serde(default)]
     pub input_device: Option<String>,
@@ -84,7 +89,7 @@ pub enum StartError {
     Busy { owner: String },
     #[error("{0}")]
     NoKey(String),
-    #[error("could not connect to Gemini Live: {0}")]
+    #[error("could not connect to the live service: {0}")]
     Connect(String),
     #[error("{0}")]
     Audio(String),
@@ -120,6 +125,7 @@ pub(crate) struct Shared {
     pub(crate) session_id: String,
     pub(crate) started: Option<Instant>,
     pub(crate) audio_mode: Option<AudioMode>,
+    pub(crate) provider: Option<LiveProvider>,
     pub(crate) allowed: HashSet<String>,
     pub(crate) talk_down: bool,
     pub(crate) external_sound: bool,
@@ -139,11 +145,22 @@ pub(crate) fn lock(s: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     s.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn no_key_message(e: &str) -> String {
-    if e.contains("--set-gemini-key") {
-        format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}")
-    } else {
-        format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}. Setzen mit `speechcraft-mcp --set-gemini-key` (Credential Manager) oder GOOGLE_API_KEY")
+fn no_key_message(provider: LiveProvider, e: &str) -> String {
+    match provider {
+        LiveProvider::Gemini => {
+            if e.contains("--set-gemini-key") {
+                format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}")
+            } else {
+                format!("Kein Gemini-Schl\u{fc}ssel in SpeechCraft: {e}. Setzen mit `speechcraft-mcp --set-gemini-key` (Credential Manager) oder GOOGLE_API_KEY")
+            }
+        }
+        LiveProvider::Fish => {
+            if e.contains("--set-fish-key") {
+                format!("Kein Fish-Audio-Schl\u{fc}ssel in SpeechCraft: {e}")
+            } else {
+                format!("Kein Fish-Audio-Schl\u{fc}ssel in SpeechCraft: {e}. Setzen mit FISH_API_KEY oder `speechcraft-mcp --set-fish-key`")
+            }
+        }
     }
 }
 
@@ -211,7 +228,10 @@ impl Manager {
         let key = if req.endpoint.is_some() {
             Ok(String::new())
         } else {
-            crate::speak::api_key()
+            match req.provider {
+                LiveProvider::Gemini => crate::speak::api_key(),
+                LiveProvider::Fish => crate::speak::fish_api_key(),
+            }
         };
         self.reserve_with_key(req, key)
     }
@@ -227,7 +247,8 @@ impl Manager {
                 owner: s.app.clone(),
             });
         }
-        let key = key.map_err(|e| StartError::NoKey(no_key_message(&e)))?;
+        let provider = req.provider;
+        let key = key.map_err(|e| StartError::NoKey(no_key_message(provider, &e)))?;
         s.generation += 1;
         let generation = s.generation;
         let session_id = new_session_id(generation);
@@ -237,6 +258,7 @@ impl Manager {
         s.session_id = session_id.clone();
         s.started = Some(Instant::now());
         s.audio_mode = Some(req.audio_mode);
+        s.provider = Some(provider);
         s.allowed = req.allowed_tools.iter().cloned().collect();
         s.talk_down = false;
         s.external_sound = false;
@@ -288,21 +310,33 @@ impl Manager {
             self.fail(generation, "stopped", None);
             return Err(StartError::Stopped);
         }
+        let provider = req.provider;
+        let model = req.model.clone().unwrap_or_else(|| match provider {
+            LiveProvider::Gemini => DEFAULT_MODEL.into(),
+            LiveProvider::Fish => proto_openai::DEFAULT_MODEL.into(),
+        });
+        let voice = match provider {
+            LiveProvider::Gemini => req.voice.clone().unwrap_or_else(|| DEFAULT_VOICE.into()),
+            LiveProvider::Fish => req.voice.clone().unwrap_or_default(),
+        };
         let cfg = LiveConfig {
             app: req.app.clone(),
-            model: req.model.clone().unwrap_or_else(|| DEFAULT_MODEL.into()),
-            voice: req.voice.clone().unwrap_or_else(|| DEFAULT_VOICE.into()),
+            model: model.clone(),
+            voice,
             system_instruction: req.system_instruction.clone(),
             tools: req.tools.clone(),
             thinking_level: req.thinking_level,
             translation: req.translation.clone(),
         };
-        let url = req.endpoint.clone().unwrap_or_else(|| endpoint_url(&key));
-        let conn = match Conn::open(&url, &cfg, None, &key) {
+        let url = req.endpoint.clone().unwrap_or_else(|| match provider {
+            LiveProvider::Gemini => endpoint_url(&key),
+            LiveProvider::Fish => proto_openai::endpoint_url(&model),
+        });
+        let conn = match Conn::open(&url, &cfg, None, &key, provider) {
             Ok(c) => c,
             Err(e) => {
                 drop(audio);
-                let msg = format!("Keine Verbindung zu Gemini Live: {e}");
+                let msg = format!("Keine Verbindung zu {}: {e}", provider.label());
                 self.fail(generation, "connect", Some(&msg));
                 return Err(StartError::Connect(e));
             }
@@ -317,6 +351,7 @@ impl Manager {
                 json!({
                     "event": "started",
                     "session_id": session_id,
+                    "provider": provider,
                     "input_device": audio.input_device,
                 }),
             );
@@ -328,6 +363,7 @@ impl Manager {
             url,
             key,
             cfg,
+            provider,
             tool_port: req.tool_port,
             audio_mode: req.audio_mode,
             audio: audio.io,
@@ -375,6 +411,7 @@ impl Manager {
         s.started = None;
         s.stop = false;
         s.input_device = None;
+        s.provider = None;
     }
 
     fn join_worker(&self) {
@@ -492,7 +529,7 @@ impl Manager {
             return json!({
                 "active": false, "app": null, "session_id": null,
                 "audio_mode": null, "allowed_tools": [], "seconds": 0,
-                "connecting": false, "input_device": null
+                "connecting": false, "input_device": null, "provider": null
             });
         }
         let mut allowed: Vec<&String> = s.allowed.iter().collect();
@@ -502,6 +539,7 @@ impl Manager {
             "app": s.app,
             "session_id": s.session_id,
             "audio_mode": s.audio_mode,
+            "provider": s.provider,
             "allowed_tools": allowed,
             "seconds": s.started.map(|t| t.elapsed().as_secs()).unwrap_or(0),
             "connecting": s.connecting,
@@ -544,6 +582,7 @@ mod tests {
             tool_port: 1,
             allowed_tools: Vec::new(),
             audio_mode: AudioMode::Speaker,
+            provider: LiveProvider::Gemini,
             input_device: None,
             thinking_level: None,
             translation: None,
@@ -560,6 +599,17 @@ mod tests {
             m.status()["active"],
             false,
             "a failed start must not hold the slot"
+        );
+    }
+
+    #[test]
+    fn live_start_provider_defaults_to_gemini_and_accepts_fish() {
+        let base = r#"{"app":"a","system_instruction":"x","tools":[],"tool_port":1,"allowed_tools":[],"audio_mode":"headphones"}"#;
+        assert!(serde_json::from_str::<LiveStart>(base)
+            .is_ok_and(|s| s.provider == LiveProvider::Gemini));
+        let fish = r#"{"app":"a","system_instruction":"x","tools":[],"tool_port":1,"allowed_tools":[],"audio_mode":"headphones","provider":"fish"}"#;
+        assert!(
+            serde_json::from_str::<LiveStart>(fish).is_ok_and(|s| s.provider == LiveProvider::Fish)
         );
     }
 }

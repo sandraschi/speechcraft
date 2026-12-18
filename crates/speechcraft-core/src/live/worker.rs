@@ -5,9 +5,10 @@ use super::audio::AudioIo;
 use super::gate::Gate;
 use super::proto::{
     audio_message, audio_stream_end_message, context_update_message, parse_server, setup_message,
-    text_message, tool_response_message, video_message, AudioMode, LiveConfig, ServerEvent,
-    ToolCall,
+    text_message, tool_response_message, video_message, AudioMode, LiveConfig, LiveProvider,
+    ServerEvent, ToolCall,
 };
+use super::proto_openai;
 use super::relay::{answer_tool_call, RelayOutcome, RELAY_TIMEOUT};
 use super::session::{lock, Shared};
 use serde_json::{json, Value};
@@ -63,6 +64,27 @@ pub(crate) enum Read {
     Lost(String),
 }
 
+/// The server parser for a provider.
+fn event_parser(provider: LiveProvider) -> fn(&str) -> Vec<ServerEvent> {
+    match provider {
+        LiveProvider::Gemini => parse_server,
+        LiveProvider::Fish => proto_openai::parse_server,
+    }
+}
+
+/// One frame during a handshake: `Ok(true)` when the setup answer arrived,
+/// `Err` when the server reported an error instead.
+fn setup_answer(provider: LiveProvider, text: &str) -> Result<bool, String> {
+    for ev in event_parser(provider)(text) {
+        match ev {
+            ServerEvent::SetupComplete => return Ok(true),
+            ServerEvent::Error(msg) => return Err(format!("server error: {msg}")),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
 /// One WebSocket connection to the Live endpoint, set up and ready.
 pub(crate) struct Conn {
     ws: WebSocket<MaybeTlsStream<TcpStream>>,
@@ -78,22 +100,38 @@ fn tcp_of(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> Option<&TcpStream> {
 }
 
 impl Conn {
-    /// Connect, send `setup` (with the resumption handle, if any) and wait for
-    /// `setupComplete`. Errors never contain the key.
+    /// Connect and finish the provider's setup handshake. Gemini sends `setup`
+    /// (with the resumption handle, if any) and waits for `setupComplete`.
+    /// Fish waits for `session.created`, sends `session.update` and waits for
+    /// `session.updated` (the key goes in an `Authorization: Bearer` header).
+    /// Errors never contain the key.
     pub(crate) fn open(
         url: &str,
         cfg: &LiveConfig,
         handle: Option<&str>,
         key: &str,
+        provider: LiveProvider,
     ) -> Result<Conn, String> {
-        Self::open_inner(url, cfg, handle).map_err(|e| redact(&e, key))
+        Self::open_inner(url, cfg, handle, key, provider).map_err(|e| redact(&e, key))
     }
 
-    fn open_inner(url: &str, cfg: &LiveConfig, handle: Option<&str>) -> Result<Conn, String> {
+    fn open_inner(
+        url: &str,
+        cfg: &LiveConfig,
+        handle: Option<&str>,
+        key: &str,
+        provider: LiveProvider,
+    ) -> Result<Conn, String> {
         install_crypto_provider();
-        let req = url
+        let mut req = url
             .into_client_request()
             .map_err(|e| format!("bad endpoint: {e}"))?;
+        if provider == LiveProvider::Fish && !key.is_empty() {
+            let bearer = format!("Bearer {key}");
+            let value = tungstenite::http::HeaderValue::from_str(&bearer)
+                .map_err(|e| format!("bad key header: {e}"))?;
+            req.headers_mut().insert("authorization", value);
+        }
         let host = req
             .uri()
             .host()
@@ -132,19 +170,43 @@ impl Conn {
         let (ws, _resp) =
             tungstenite::client_tls(req, tcp).map_err(|e| format!("handshake failed: {e}"))?;
         let mut conn = Conn { ws };
-        conn.send(&setup_message(cfg, handle))?;
         let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
+        match provider {
+            LiveProvider::Gemini => {
+                conn.send(&setup_message(cfg, handle))?;
+                conn.await_setup(deadline, provider)?;
+            }
+            LiveProvider::Fish => {
+                // session.created comes by itself; the config follows in
+                // session.update and is confirmed by session.updated.
+                conn.await_setup(deadline, provider)?;
+                conn.send(&proto_openai::session_update_message(
+                    cfg,
+                    Some(cfg.voice.as_str()),
+                ))?;
+                conn.await_setup(deadline, provider)?;
+            }
+        }
+        tcp_of(&conn.ws)
+            .ok_or_else(|| "unexpected stream type".to_string())?
+            .set_read_timeout(Some(READ_TICK))
+            .map_err(setup_err)?;
+        Ok(conn)
+    }
+
+    /// Read frames until the provider's next setup answer arrives.
+    fn await_setup(&mut self, deadline: Instant, provider: LiveProvider) -> Result<(), String> {
         loop {
-            match conn.ws.read() {
+            match self.ws.read() {
                 Ok(Message::Text(t)) => {
-                    if parse_server(t.as_str()).contains(&ServerEvent::SetupComplete) {
-                        break;
+                    if setup_answer(provider, t.as_str())? {
+                        return Ok(());
                     }
                 }
                 Ok(Message::Binary(b)) => {
                     let text = String::from_utf8_lossy(&b);
-                    if parse_server(&text).contains(&ServerEvent::SetupComplete) {
-                        break;
+                    if setup_answer(provider, &text)? {
+                        return Ok(());
                     }
                 }
                 Ok(Message::Close(frame)) => {
@@ -160,11 +222,6 @@ impl Conn {
                 return Err("no setup reply in time".into());
             }
         }
-        tcp_of(&conn.ws)
-            .ok_or_else(|| "unexpected stream type".to_string())?
-            .set_read_timeout(Some(READ_TICK))
-            .map_err(setup_err)?;
-        Ok(conn)
     }
 
     fn send(&mut self, v: &Value) -> Result<(), String> {
@@ -207,6 +264,7 @@ pub(crate) struct WorkerInit {
     pub(crate) url: String,
     pub(crate) key: String,
     pub(crate) cfg: LiveConfig,
+    pub(crate) provider: LiveProvider,
     pub(crate) tool_port: u16,
     pub(crate) audio_mode: AudioMode,
     pub(crate) audio: Box<dyn AudioIo>,
@@ -228,6 +286,7 @@ pub(crate) struct Worker {
     url: String,
     key: String,
     cfg: Arc<LiveConfig>,
+    provider: LiveProvider,
     tool_port: u16,
     audio: Box<dyn AudioIo>,
     conn: Option<Conn>,
@@ -283,6 +342,7 @@ pub(crate) fn run(mut w: Worker) {
         s.started = None;
         s.stop = false;
         s.input_device = None;
+        s.provider = None;
     }
 }
 
@@ -296,6 +356,7 @@ impl Worker {
             url: init.url,
             key: init.key,
             cfg: Arc::new(init.cfg),
+            provider: init.provider,
             tool_port: init.tool_port,
             audio: init.audio,
             conn: Some(init.conn),
@@ -331,6 +392,55 @@ impl Worker {
         match self.conn.as_mut() {
             Some(c) => c.send(v),
             None => Err("not connected".into()),
+        }
+    }
+
+    fn parse(&self, text: &str) -> Vec<ServerEvent> {
+        event_parser(self.provider)(text)
+    }
+
+    fn audio_msg(&self, chunk: &[i16]) -> Value {
+        match self.provider {
+            LiveProvider::Gemini => audio_message(chunk),
+            LiveProvider::Fish => proto_openai::audio_message(chunk),
+        }
+    }
+
+    /// Gemini ends the caller's turn when the speaking gate closes; the
+    /// OpenAI Realtime protocol has no such event.
+    fn stream_end_msg(&self) -> Option<Value> {
+        match self.provider {
+            LiveProvider::Gemini => Some(audio_stream_end_message()),
+            LiveProvider::Fish => None,
+        }
+    }
+
+    fn text_msg(&self, text: &str) -> Value {
+        match self.provider {
+            LiveProvider::Gemini => text_message(text),
+            LiveProvider::Fish => proto_openai::text_message(text),
+        }
+    }
+
+    /// Only Gemini takes video frames.
+    fn video_msg(&self, jpeg: &[u8]) -> Option<Value> {
+        match self.provider {
+            LiveProvider::Gemini => Some(video_message(jpeg)),
+            LiveProvider::Fish => None,
+        }
+    }
+
+    fn context_msg(&self, role: &str, text: &str, turn_complete: bool) -> Value {
+        match self.provider {
+            LiveProvider::Gemini => context_update_message(role, text, turn_complete),
+            LiveProvider::Fish => proto_openai::context_update_message(role, text, turn_complete),
+        }
+    }
+
+    fn tool_response_msg(&self, call: &ToolCall, response: Value) -> Value {
+        match self.provider {
+            LiveProvider::Gemini => tool_response_message(&call.id, &call.name, response),
+            LiveProvider::Fish => proto_openai::tool_response_message(&call.id, &response),
         }
     }
 
@@ -394,25 +504,31 @@ impl Worker {
             let mut send_err: Option<String> = None;
             for ctx in context_updates {
                 if send_err.is_none() {
-                    if let Err(e) = self.send(&context_update_message(
-                        &ctx.role,
-                        &ctx.text,
-                        ctx.turn_complete,
-                    )) {
+                    let msg = self.context_msg(&ctx.role, &ctx.text, ctx.turn_complete);
+                    if let Err(e) = self.send(&msg) {
                         send_err = Some(e);
                     }
                 }
             }
+            if !video_frames.is_empty() && self.provider == LiveProvider::Fish {
+                self.log(
+                    "error",
+                    json!({"message": "video frames are only supported by Gemini Live; ignored"}),
+                );
+            }
             for frame in video_frames {
                 if send_err.is_none() {
-                    if let Err(e) = self.send(&video_message(&frame)) {
-                        send_err = Some(e);
+                    if let Some(msg) = self.video_msg(&frame) {
+                        if let Err(e) = self.send(&msg) {
+                            send_err = Some(e);
+                        }
                     }
                 }
             }
             for note in notes {
                 if send_err.is_none() {
-                    if let Err(e) = self.send(&text_message(&note)) {
+                    let msg = self.text_msg(&note);
+                    if let Err(e) = self.send(&msg) {
                         send_err = Some(e);
                     }
                 }
@@ -427,8 +543,10 @@ impl Worker {
                 && self.gate.mode == AudioMode::Speaker
                 && send_err.is_none()
             {
-                if let Err(e) = self.send(&audio_stream_end_message()) {
-                    send_err = Some(e);
+                if let Some(msg) = self.stream_end_msg() {
+                    if let Err(e) = self.send(&msg) {
+                        send_err = Some(e);
+                    }
                 }
             }
             self.gate_open = Some(open);
@@ -436,7 +554,8 @@ impl Worker {
             // Microphone: drain all ready chunks; drop them while gated.
             while let Some(chunk) = self.audio.mic_chunk() {
                 if send_err.is_none() && self.gate.should_send(t) {
-                    if let Err(e) = self.send(&audio_message(&chunk)) {
+                    let msg = self.audio_msg(&chunk);
+                    if let Err(e) = self.send(&msg) {
                         send_err = Some(e);
                     }
                 }
@@ -507,7 +626,7 @@ impl Worker {
         // resumed session predates it. Say so instead of losing it silently.
         let mut delivered = false;
         if done.epoch == self.conn_epoch && send_err.is_none() {
-            let msg = tool_response_message(&done.call.id, &done.call.name, done.response);
+            let msg = self.tool_response_msg(&done.call, done.response);
             match self.send(&msg) {
                 Ok(()) => delivered = true,
                 Err(e) => *send_err = Some(e),
@@ -528,7 +647,9 @@ impl Worker {
     /// Act on one server frame. Returns true on `goAway`.
     fn handle_frame(&mut self, text: &str) -> bool {
         let mut go_away = false;
-        for ev in parse_server(text) {
+        let events = self.parse(text);
+        let looks_like_tool_call = text.contains("function_call") || text.contains("toolCall");
+        for ev in events {
             match ev {
                 ServerEvent::SetupComplete => {}
                 ServerEvent::Audio(pcm) => {
@@ -569,10 +690,17 @@ impl Worker {
                 ServerEvent::InteractionStatus(status) => {
                     self.log("interaction_status", json!({"status": status}));
                 }
+                ServerEvent::Error(msg) => {
+                    self.log("error", json!({"message": msg}));
+                }
                 ServerEvent::Other => {
-                    let has_tool_call = serde_json::from_str::<Value>(text)
-                        .map(|v| v.get("toolCall").is_some())
-                        .unwrap_or(false);
+                    let has_tool_call = looks_like_tool_call
+                        && serde_json::from_str::<Value>(text)
+                            .map(|v| {
+                                v.get("toolCall").is_some()
+                                    || v["type"] == "response.function_call_arguments.done"
+                            })
+                            .unwrap_or(false);
                     if has_tool_call {
                         self.log("error", json!({"message": "tool call without id or name"}));
                     }
@@ -650,11 +778,8 @@ impl Worker {
             Ok(_) => self.pending_tools += 1,
             Err(e) => {
                 // Answer anyway so the model is not left waiting.
-                let msg = tool_response_message(
-                    &fallback.id,
-                    &fallback.name,
-                    json!({"error": format!("relay thread: {e}")}),
-                );
+                let msg = self
+                    .tool_response_msg(&fallback, json!({"error": format!("relay thread: {e}")}));
                 let _ = self.send(&msg);
                 self.log("error", json!({"message": format!("relay thread: {e}")}));
             }
@@ -707,7 +832,8 @@ impl Worker {
             self.log(
                 "error",
                 json!({"message": format!(
-                    "Die Verbindung zu Gemini Live bricht immer wieder ab (mehr als {RECONNECT_LIMIT} Neuverbindungen in {} s); Gespr\u{e4}ch beendet: {}",
+                    "Die Verbindung zu {} bricht immer wieder ab (mehr als {RECONNECT_LIMIT} Neuverbindungen in {} s); Gespr\u{e4}ch beendet: {}",
+                    self.provider.label(),
                     RECONNECT_WINDOW.as_secs(),
                     redact(why, &self.key)
                 )}),
@@ -724,7 +850,13 @@ impl Worker {
                     return Err("stopped");
                 }
             }
-            match Conn::open(&self.url, &self.cfg, self.resume.as_deref(), &self.key) {
+            match Conn::open(
+                &self.url,
+                &self.cfg,
+                self.resume.as_deref(),
+                &self.key,
+                self.provider,
+            ) {
                 Ok(c) => {
                     self.conn = Some(c);
                     self.conn_epoch += 1;

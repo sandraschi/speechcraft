@@ -27,6 +27,28 @@ pub enum AudioMode {
     Headphones,
 }
 
+/// Which real-time voice service a live session talks to. `Gemini` is the
+/// Gemini Live (BidiGenerateContent) wire; `Fish` is Fish Audio Realtime1-Mini,
+/// whose WebSocket speaks the OpenAI Realtime GA event protocol (also used by
+/// a self-hosted endpoint).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveProvider {
+    #[default]
+    Gemini,
+    Fish,
+}
+
+impl LiveProvider {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            LiveProvider::Gemini => "Gemini Live",
+            LiveProvider::Fish => "Fish Realtime",
+        }
+    }
+}
+
 /// Reasoning depth for Gemini 4 Live (`gemini-4-live`).
 /// `None` omits `thinkingConfig` for minimum latency.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -179,6 +201,8 @@ pub enum ServerEvent {
     GoAway,
     /// Background reasoning / async tool lifecycle (`IN_PROGRESS` or `IDLE`).
     InteractionStatus(String),
+    /// An error the server reported for this session.
+    Error(String),
     Other,
 }
 
