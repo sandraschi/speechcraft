@@ -38,12 +38,13 @@ Without a key the listener still works; it just cannot speak its greeting and re
 ## 4. Microphone permission (do this at the computer, not remotely)
 
 Windows decides per app whether it may use the microphone. A program that is not allowed yet
-does not get an error: opening the microphone just **hangs**. SpeechCraft then reports after a
-few seconds:
+does not get an error: opening the microphone just **waits**. SpeechCraft gives up after the
+open timeout (15 s by default, `SPEECHCRAFT_MIC_OPEN_TIMEOUT_S` overrides, 1..=60) and reports:
 
 > Mikrofon ... oeffnet nicht (von anderer App belegt?)
 
-That message usually means "not allowed", not "busy".
+That message usually means "not allowed", not "busy". After a timeout that microphone is
+skipped for 2 minutes, then tried again; if the open finishes late it is usable at once.
 
 Do this while sitting at the computer, because Windows may show a prompt that must be clicked:
 

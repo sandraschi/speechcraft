@@ -22,3 +22,11 @@ Changes since v0.2.1 (commit subjects, newest first):
 - `live/stop` returns within 1.5 s even when the session is in a reconnect.
 - `live-try --no-audio` (connection check without devices); opening the microphone gives up
   after 8 s with an error instead of blocking forever.
+- Microphone open: the default timeout is 15 s (was 4 s) and a microphone that times out is
+  skipped for 2 minutes instead of for the life of the process; a late open that succeeds
+  clears the mark at once. The first WASAPI open after boot can take about 8 s.
+
+### Fixed
+- Live microphone on Windows: a slow first WASAPI `IAudioClient::Initialize` (about 8 s after
+  boot on Windows 11 Insider Dev build 29716) exceeded the old 4 s timeout and left the device
+  permanently marked hung, so every later live session in that process failed.
