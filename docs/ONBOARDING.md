@@ -35,6 +35,13 @@ speechcraft-mcp --set-gemini-key      # paste the key, Enter; stored in Windows 
 
 Without a key the listener still works; it just cannot speak its greeting and replies.
 
+Optional Fish Audio key for the second live provider (`provider: "fish"`, Realtime1-Mini):
+
+```powershell
+speechcraft-mcp --set-fish-key       # or set FISH_API_KEY; stored as speechcraft/fish
+speechcraft-mcp live-try --provider fish --seconds 30
+```
+
 ## 4. Microphone permission (do this at the computer, not remotely)
 
 Windows decides per app whether it may use the microphone. A program that is not allowed yet

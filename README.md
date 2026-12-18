@@ -10,7 +10,8 @@
 SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-07): spoken output with
 Gemini 3.8 Flash TTS (voice plus free-text delivery style), two-way live voice sessions with
 Gemini 4 Live (thinking level, live translate, tool relay to the calling app, video frames, text
-context), and offline in-process wake word + Silero VAD + Parakeet TDT v3 / SenseVoice STT
+context) or Fish Audio Realtime1-Mini (`provider: "fish"`, OpenAI Realtime protocol, tool relay,
+also pointable at a self-hosted endpoint), and offline in-process wake word + Silero VAD + Parakeet TDT v3 / SenseVoice STT
 (`speechcraft-local`, static `sherpa-onnx` 2.0, zero Python), served to other craft apps by
 `speechcraft-mcp --serve` on 127.0.0.1:14132 alongside the pure-Rust `egui` desktop studio
 (Dashboard, Gemini 4 Live, Local Listener, `craft-biz-ui` skins including Baroque Velvet & Gold,
@@ -134,8 +135,10 @@ Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, t
 
 **Does today (2026-12-07):** Gemini 3.8 Flash TTS speak service and Gemini 4 Live session engine
 (`--serve`, 127.0.0.1:14132), Gemini Live studio tab in the app, 4 crates, about 11k lines of Rust,
-97 test functions. No local STT or neural TTS yet; wake word, voiceprint and loudness mastering are
-scaffolding (see Capabilities).
+97 test functions. Added 2026-12-18: Fish Audio Realtime1-Mini as the `fish` live provider
+(OpenAI Realtime protocol) next to Gemini; the app Live tab still starts Gemini only. Wake word,
+voiceprint and loudness mastering are scaffolding (see Capabilities); local STT is in
+`speechcraft-local`.
 
 *As of 2026-11:* 4-crate Rust ArtCraft (dsp-first), port 14132; timeline
 editor + visualizer momentum; 20 test fns.
@@ -160,7 +163,7 @@ returned). Microphone 16 kHz in, speaker 24 kHz out, default devices. `--serve` 
 
 | Route | What it does |
 |---|---|
-| `POST /api/v1/live/start` | `LiveStart` JSON (app, system_instruction, tools, tool_port, allowed_tools, audio_mode ...). 200 `{success, session_id}`; 409 `{success, error, owner}` when a session runs; 400 bad body; 503 no key, no audio device or cannot connect |
+| `POST /api/v1/live/start` | `LiveStart` JSON (app, system_instruction, tools, tool_port, allowed_tools, audio_mode, provider? ...). 200 `{success, session_id}`; 409 `{success, error, owner}` when a session runs; 400 bad body; 503 no key, no audio device or cannot connect |
 | `POST /api/v1/live/stop` | Always 200. Signals the session and waits at most 1.5 s for it to end; `stopped` says whether it already did (a session stuck in a reconnect ends by itself a moment later, see `status`) |
 | `POST /api/v1/live/update` | `{allowed_tools?, audio_mode?, note?}`; 409 when no session |
 | `POST /api/v1/live/context` | `{text, role?, turn_complete?}` adds text context to the session; 200, 400, or 409 when no session |
@@ -168,7 +171,7 @@ returned). Microphone 16 kHz in, speaker 24 kHz out, default devices. `--serve` 
 | `POST /api/v1/live/talk` | `{"down": bool}` hold-to-talk (also interrupts the model) |
 | `POST /api/v1/live/gate` | `{"external_sound": bool}` the app's own sound is playing (speaker mode) |
 | `GET /api/v1/live/events?since=N` | `{events, next, status}` transcripts, state, tool and error events |
-| `GET /api/v1/live/status` | `{active, app, session_id, audio_mode, allowed_tools, seconds}` |
+| `GET /api/v1/live/status` | `{active, app, session_id, audio_mode, provider, allowed_tools, seconds}` |
 
 Manual check without any app: `speechcraft-mcp live-try --seconds 30` (add `--headphones` when
 wearing them). It talks German with a test persona, no tools, and prints the transcripts.
@@ -178,6 +181,41 @@ fake server and uses a device-free audio (tests); release builds ignore it.
 `live-try --no-audio` opens neither microphone nor speaker and only checks key, TLS and setup
 against the real service. A microphone that does not open within 8 s is reported as an error
 instead of hanging the caller.
+
+## Fish Audio Realtime1-Mini: the second live provider (added 2026-12-18)
+
+`live/start` accepts `"provider": "gemini"` (default, unchanged) or `"provider": "fish"`.
+`fish` speaks Fish Audio's Realtime endpoint for Realtime1-Mini over the OpenAI Realtime GA
+event protocol; the transport defaults to `wss://api.fish.audio/v1/realtime?model=realtime-1-mini`.
+`speechcraft-core` has `live/proto_openai.rs` (session.update, input_audio_buffer.append,
+function_call_output, parser) and the worker picks the wire by provider; the Gemini proto is
+untouched. Audio format matches the existing pipeline: 16 kHz mono PCM in, 24 kHz out.
+
+```powershell
+speechcraft-mcp --set-fish-key          # or set FISH_API_KEY
+speechcraft-mcp live-try --provider fish --seconds 30   # add --headphones if wearing them
+```
+
+- Key: Windows Credential Manager (`speechcraft`/`fish`), else `FISH_API_KEY`. Never logged or
+  returned. Errors carry the Fish code/message, not the key.
+- Voice: `voice` takes a Fish Audio voice ID (32 lowercase hex characters); anything else
+  (including the Gemini voice names) is omitted and the server's default Reese voice is used.
+- Tools: `tools` are sent as OpenAI `function` declarations; model calls are relayed to
+  `tool_port` exactly as for Gemini and answered as `conversation.item.create` /
+  `function_call_output`. The server continues the reply by itself after the result.
+- Transcripts: caller turns (`input_audio_buffer_transcription`) and model sentence deltas are
+  logged as `transcript` events, like Gemini.
+- Not in the protocol, so ignored for `fish`: video frames, `gemini-4-live-translate`, thinking
+  levels, `turn_complete` on context updates, and the speaker-mode `audioStreamEnd` (headphones
+  mode is the natural match; speaker mode simply pauses microphone appends while the model speaks,
+  which `fish.clock: "wall"` supports). A reconnect starts a new conversation (no resumption
+  handle).
+- Self-hosted endpoint: set `SPEECHCRAFT_FISH_URL` to an OpenAI-Realtime-compatible WebSocket
+  (for example `ws://127.0.0.1:PORT/v1/realtime`); `?model=realtime-1-mini` is appended unless
+  the URL already names a model. The open weights are not bundled here: the 36B Thinker plus ATD
+  and a streaming TTS do not fit a 24 GB GPU, so this machine uses the hosted API. The desktop
+  app's Live tab still starts Gemini sessions only; the HTTP routes and `live-try` take both
+  providers.
 
 ## Local speech and the always-on listener (added 2026-12-07)
 

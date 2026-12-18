@@ -14,6 +14,14 @@ Changes since v0.2.1 (commit subjects, newest first):
 - Live voice sessions (Gemini Live): `/api/v1/live/{start,stop,update,talk,gate,events,status}`
   on `speechcraft-mcp --serve`, `serve_on(port)` for tests, and the `speechcraft-mcp live-try`
   smoke command.
+- Fish Audio Realtime1-Mini live provider (`LiveStart.provider = "fish"`, default stays
+  `gemini`): `live/proto_openai.rs` (OpenAI Realtime GA protocol: `session.update`,
+  `input_audio_buffer.append`, `function_call_output`, audio/transcript/tool parsing), Bearer
+  auth, Fish voice ID validation, 16 kHz in / 24 kHz out, tool relay, transcripts, error
+  events. Endpoint `wss://api.fish.audio/v1/realtime?model=realtime-1-mini` or
+  `SPEECHCRAFT_FISH_URL` for a self-hosted server. Key: `speechcraft-mcp --set-fish-key`
+  (Credential Manager `speechcraft`/`fish`) or `FISH_API_KEY`. `live-try --provider fish`;
+  `/api/v1/live/status` and the `session started` event now carry `provider`.
 
 ### Changed
 - The rustls `ring` crypto provider is installed explicitly before the first wss connect.

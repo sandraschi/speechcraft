@@ -7,7 +7,7 @@
    ```powershell
    speechcraft-mcp --set-gemini-key
    ```
-   Paste your Google AI Studio key on stdin. It is stored in Windows Credential Manager (`speechcraft/gemini`), never in plaintext config files.
+   Paste your Google AI Studio key on stdin. It is stored in Windows Credential Manager (`speechcraft/gemini`), never in plaintext config files. Optional: `speechcraft-mcp --set-fish-key` (or `FISH_API_KEY`) stores a Fish Audio key for the Fish Realtime1-Mini live provider.
 3. **Start a Gemini 4 Live Session**: Open the **Gemini 4 Live** tab, pick a model (`gemini-4-live` or `gemini-4-live-translate`), choose a voice (30 voices), select **Speaker (gated)** or **Headphones (full duplex)**, and click **Start Gemini 4 Live**.
 4. **Enable Local Offline Wake/STT (Optional)**: Run `scripts\fetch-models.ps1` once (~900 MB) to download Silero VAD, KWS wake-word, Parakeet TDT v3 (DE/EN/EU), and SenseVoice (JA/ZH/KO/EN). Then open the **Local Listener** tab or run `speechcraft-mcp listen`.
 5. **Configure Studio Chat (Ctrl+J)**: Open **LLM & AI**, choose Ollama (local) or a cloud provider, click **List Models**, pick a model, and click **Save & Switch Ollama VRAM**. Toggle the right-sidebar **Chat Dock** with `Ctrl+J`.
@@ -15,6 +15,7 @@
 ## Functions
 
 - **Gemini 4 Live Studio**: Real-time bidirectional voice sessions over `v1beta` `BidiGenerateContent` WebSockets (16 kHz PCM mic -> 24 kHz streaming speaker), configurable `thinkingLevel` (`MINIMAL`..`HIGH`), live speech-to-speech translation (`gemini-4-live-translate`), silent mid-session `clientContent` context updates, 1-click primary screen JPEG snapshots + 3s auto-screen proactive video, and hold-to-talk barge-in.
+- **Fish Audio Realtime1-Mini provider (`provider: "fish"`)**: Second live provider over the OpenAI Realtime GA WebSocket protocol (`wss://api.fish.audio/v1/realtime?model=realtime-1-mini`, or `SPEECHCRAFT_FISH_URL` for a self-hosted endpoint). Same 16 kHz in / 24 kHz out audio, tool relay to the calling app, caller + model transcripts, barge-in. No video frames, live translate, thinking levels or resumption handle; the desktop Live tab still starts Gemini sessions only.
 - **Gemini 3.8 Flash TTS Service**: Local HTTP voice service (`speechcraft-mcp --serve` on `127.0.0.1:14132`) with `/api/v1/speak`, `/api/v1/tts`, `/api/v1/stop`, `/api/v1/voices`, and expressive delivery styles (`speech_metadata.style`).
 - **Local Listener (`speechcraft-local`)**: Static `sherpa-onnx` 2.0 in-process wake-word spotter + Silero VAD endpointing + Parakeet TDT v3 / SenseVoice STT routing commands to `fleet-agent` (`http://127.0.0.1:10996/api/voice/intent`).
 - **Cockpit & Acoustic Visualizer**: Multi-mode live spectrum, oscilloscope, and VU meter with `Ctrl+Wheel` UI zoom and hover-wheel visualizer scaling.
@@ -35,7 +36,7 @@
   - `POST /api/v1/tts` (returns `audio/wav`)
   - `POST /api/v1/live/start`, `/stop`, `/update`, `/context`, `/video`, `/talk`, `/gate`, `GET /events`, `GET /status`
 - `speechcraft-mcp --say "Hello" --voice Algenib --style "warm, calm"` speaks immediately.
-- `speechcraft-mcp live-try --seconds 15` runs a terminal Gemini 4 Live voice test.
+- `speechcraft-mcp live-try --seconds 15` runs a terminal Gemini 4 Live voice test; add `--provider fish` for Fish Audio Realtime1-Mini (needs `FISH_API_KEY` or `--set-fish-key`).
 - `speechcraft-mcp listen` / `transcribe <wav>` / `models` drives the local `sherpa-onnx` engine.
 
 ### MCP Server (`speechcraft-mcp --mcp`)
