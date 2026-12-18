@@ -62,14 +62,16 @@ Do this while sitting at the computer, because Windows may show a prompt that mu
    `speechcraft-mcp.exe` and a developer build in `target\release` are two different programs to
    Windows; allow the one you will actually run (the service runs the installed one).
 
-If it still hangs, `cargo run -p speechcraft-dsp --example mic_probe -- "<mic name>"` (from the
-repo) prints each step of opening the microphone; a hang after `period` is
+If it is slow or fails, `cargo run -p speechcraft-dsp --example mic_probe -- "<mic name>"`
+(from the repo) prints each step of opening the microphone; a delay after `config` is
 `IAudioClient::Initialize`. `SPEECHCRAFT_MIC_OPEN_TIMEOUT_S=20` gives slow devices more time.
 
-Not verified yet (2026-12-07): on Goliath (Windows Insider Dev build 29704) every new Rust
-binary hung at `IAudioClient::Initialize` while Python's PortAudio opened the same microphone.
-The per-app prompt above is the most likely cause but has not been confirmed at the desk. Update
-this section once it has, with what the prompt looked like.
+Measured on Goliath (Windows Insider Dev build 29716, 2026-12-18): the first microphone open
+after boot took about 8 s in `IAudioClient::Initialize`, later opens under 100 ms. On build
+29704 (2026-12-07) every new Rust binary hung there while Python's PortAudio opened the same
+microphone; the per-app prompt above is the most likely cause for that earlier behaviour and
+was not confirmed at the desk. The live audio timeout now defaults to 15 s and retries a
+timed-out microphone after 2 minutes, so a cold audio stack does not block a live session.
 
 ## 5. Always-on listener as a service (optional)
 

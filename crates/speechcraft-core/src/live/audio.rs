@@ -6,7 +6,7 @@ use super::mic;
 use speechcraft_dsp::capture::AudioCaptureManager;
 use speechcraft_dsp::stream_player::StreamPlayer;
 use speechcraft_dsp::AudioRingBuffer;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -14,8 +14,14 @@ use std::thread::{self, JoinHandle};
 
 /// Samples in one 100 ms microphone chunk at 16 kHz.
 pub const MIC_CHUNK: usize = 1600;
-/// How long to wait for a microphone to open by default.
-const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long to wait for a microphone to open by default. The first open after
+/// boot can spend several seconds in WASAPI `IAudioClient::Initialize` while
+/// the audio stack starts (measured about 8 s on Windows 11 build 29716);
+/// later opens take under 100 ms.
+const MIC_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// After an open times out, that microphone is skipped for this long, then
+/// tried again. A late open that succeeds clears the mark at once.
+const MIC_HUNG_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(120);
 /// Env override in seconds (1..=60), for slow devices or a service starting at boot.
 pub const MIC_OPEN_TIMEOUT_ENV: &str = "SPEECHCRAFT_MIC_OPEN_TIMEOUT_S";
 
@@ -76,10 +82,11 @@ pub struct AudioFailure {
     pub message: String,
 }
 
-/// Microphones whose open never returned (for the life of the process) and
-/// those with an open still in flight: neither is opened again.
+/// Microphones whose open timed out recently (with the time of the timeout)
+/// and those with an open still in flight: neither is opened again until the
+/// cooldown passes or the opening thread reports back.
 struct MicBook {
-    hung: HashSet<String>,
+    hung: HashMap<String, std::time::Instant>,
     opening: HashSet<String>,
 }
 
@@ -87,7 +94,7 @@ fn mic_book() -> MutexGuard<'static, MicBook> {
     static BOOK: OnceLock<Mutex<MicBook>> = OnceLock::new();
     BOOK.get_or_init(|| {
         Mutex::new(MicBook {
-            hung: HashSet::new(),
+            hung: HashMap::new(),
             opening: HashSet::new(),
         })
     })
@@ -95,9 +102,14 @@ fn mic_book() -> MutexGuard<'static, MicBook> {
     .unwrap_or_else(|p| p.into_inner())
 }
 
+/// True while a timeout entry is newer than `MIC_HUNG_COOLDOWN`.
+fn hung_recently(hung: Option<&std::time::Instant>, now: std::time::Instant) -> bool {
+    hung.is_some_and(|t| now.saturating_duration_since(*t) < MIC_HUNG_COOLDOWN)
+}
+
 fn unusable(name: &str) -> bool {
     let b = mic_book();
-    b.hung.contains(name) || b.opening.contains(name)
+    hung_recently(b.hung.get(name), std::time::Instant::now()) || b.opening.contains(name)
 }
 
 /// A running capture: dropping `stop` ends it.
@@ -118,9 +130,10 @@ enum MicError {
 fn open_mic(name: &str) -> Result<Capture, MicError> {
     {
         let mut b = mic_book();
-        if b.hung.contains(name) || b.opening.contains(name) {
+        if hung_recently(b.hung.get(name), std::time::Instant::now()) || b.opening.contains(name) {
             return Err(MicError::Hung);
         }
+        b.hung.remove(name);
         b.opening.insert(name.to_owned());
     }
     let ring = Arc::new(Mutex::new(AudioRingBuffer::new(RING_CAPACITY)));
@@ -136,7 +149,16 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
             let mut mgr = AudioCaptureManager::new();
             let failed = mgr.failure_flag();
             let r = mgr.start_capture(Some(&dev), cap_ring);
-            mic_book().opening.remove(&dev);
+            {
+                let mut b = mic_book();
+                b.opening.remove(&dev);
+                // The device answered after the deadline: it is warm now, so
+                // the next session may open it at once instead of waiting out
+                // the cooldown.
+                if r.is_ok() {
+                    b.hung.remove(&dev);
+                }
+            }
             match r {
                 Ok(_) => {
                     let _ = ready_tx.send(Ok(failed));
@@ -167,7 +189,9 @@ fn open_mic(name: &str) -> Result<Capture, MicError> {
         }),
         Ok(Err(e)) => Err(MicError::Failed(e)),
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            mic_book().hung.insert(name.to_owned());
+            mic_book()
+                .hung
+                .insert(name.to_owned(), std::time::Instant::now());
             Err(MicError::Hung)
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -340,5 +364,27 @@ impl Drop for CpalAudio {
         if let Some(t) = self.capture.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_recent_timeout_is_skipped_and_an_old_one_is_forgotten() {
+        let now = Instant::now();
+        assert!(hung_recently(Some(&now), now));
+        let old = now - (MIC_HUNG_COOLDOWN + Duration::from_secs(1));
+        assert!(!hung_recently(Some(&old), now));
+        assert!(!hung_recently(None, now));
+    }
+
+    #[test]
+    fn a_timeout_inside_the_cooldown_still_skips() {
+        let now = Instant::now();
+        let recent = now - (MIC_HUNG_COOLDOWN - Duration::from_secs(1));
+        assert!(hung_recently(Some(&recent), now));
     }
 }

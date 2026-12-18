@@ -52,7 +52,7 @@
 
 ## Common Pitfalls & Safety
 
-- **Windows Microphone Privacy / WASAPI Hang**: On Windows 11, if *Settings -> Privacy & security -> Microphone -> Let desktop apps access your microphone* is off (or if a webcam mic is held exclusively by another process), `cpal` can block on open. SpeechCraft enforces a 4-second open timeout and blacklists hung devices for the session. Diagnose with `cargo run -p speechcraft-dsp --example mic_probe`.
+- **Windows Microphone Privacy / WASAPI slow open**: On Windows 11, if *Settings -> Privacy & security -> Microphone -> Let desktop apps access your microphone* is off (or if a webcam mic is held exclusively by another process), `cpal` can block on open; the first open after boot can also take several seconds while the audio stack starts. SpeechCraft enforces a 15-second open timeout, skips a device that timed out for 2 minutes, and clears the mark at once if a late open succeeds. Diagnose with `cargo run -p speechcraft-dsp --example mic_probe`.
 - **Port 14132**: `speechcraft-mcp --serve` binds `127.0.0.1:14132` only (never `0.0.0.0`). Do not run two `--serve` instances on the same port.
 - **API Keys**: Keys are never logged, printed, or returned in JSON responses. If `GEMINI_API_KEY` in your shell environment is stale, store a valid key in Credential Manager (`speechcraft-mcp --set-gemini-key`), which takes priority over environment variables.
 - **Emergency Wake Phrase**: In the Local Listener, `stop all robots` bypasses wake-word gating and sleep mode so safety stops always reach the fleet voice bus immediately.

@@ -209,11 +209,16 @@ Measured on Goliath (CPU, int8): German 2.8 s clip in 187 ms, English 16.7 s in 
 7.2 s in 182 ms. Model tests use the models' own clips: `cargo test -p speechcraft-local -p
 speechcraft-core -- --ignored`.
 
-**Open (2026-12-07):** on Goliath (Windows Insider Dev build 29704) opening a microphone from
-these Rust binaries hangs in WASAPI `IAudioClient::Initialize` (cpal 0.15, cpal 0.18 and the
-`wasapi` crate alike), while PortAudio from Python opens the same mic. This also affects the
-Gemini Live mic. `cargo run -p speechcraft-dsp --example mic_probe -- <name>` shows the step.
-`SPEECHCRAFT_MIC_OPEN_TIMEOUT_S` sets the open timeout (default 4 s).
+**Resolved (2026-12-18, Windows Insider Dev build 29716):** the first microphone open after
+boot can spend about 8 s in WASAPI `IAudioClient::Initialize` while the audio stack starts
+(measured with `cargo run -p speechcraft-dsp --example mic_probe`; later opens take under
+100 ms). The old 4 s open timeout treated that as a hung device and kept it marked hung for
+the life of the process, so every live session failed. On build 29704 (2026-12-07) the same
+open never returned for Rust binaries while PortAudio from Python opened the same mic; the
+PortAudio step was not involved in the 2026-12-18 measurement. The default open timeout is
+now 15 s (`SPEECHCRAFT_MIC_OPEN_TIMEOUT_S` sets it, 1..=60), a timed-out microphone is
+skipped for 2 minutes instead of forever, and a late open that succeeds clears the mark at
+once.
 
 ## Ports
 
