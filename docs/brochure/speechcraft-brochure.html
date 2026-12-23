@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>SpeechCraft v0.1.0 — Technical Brochure &amp; Operator Handbook</title>
+  <title>SpeechCraft v0.1.0 - Technical Brochure &amp; Operator Handbook</title>
   <meta name="author" content="Sandra Schipal" />
   <style>
     @page { size: A4; margin: 18mm 16mm 18mm 16mm; }
@@ -239,7 +239,7 @@ cargo run -p speechcraft-mcp -- --list-devices
 <li><code>speechcraft_list_voiceprints</code>: List registered voiceprints and 32-dim biometric embeddings.</li>
 <li><code>speechcraft_timeline_manage</code>: Manage spoken literature multitrack timeline paragraphs.</li>
 </ul>
-<h2 class="section-title">Status — does today / next week / non-goals</h2>
+<h2 class="section-title">Status - does today / next week / non-goals</h2>
 <p><strong>Does today:</strong> 4-crate Rust ArtCraft (dsp-first), port 14132; timeline</p>
 <p>editor + visualizer momentum; 20 test fns.</p>
 <p><strong>Next week:</strong> PRD (native-vs-sidecar map, bus contract pin, latency</p>
@@ -247,8 +247,8 @@ cargo run -p speechcraft-mcp -- --list-devices
 <p>recipe.</p>
 <p><strong>Non-goals:</strong> single wake listener fleet-wide (bus doctrine); no mic in</p>
 <p>CI, ever.</p>
-<h2 class="section-title">Lineage — the Storytold craft-app pattern</h2>
-<p>Storytold ArtCraft (storytold/artcraft — &quot;the IDE for artists&quot;) was the starting point. The 16 craft apps in the Storytold stable each ship one binary that is both the human CLI and the agent MCP server (stdio), headless-first, with <code>run.json</code> + report artifacts. That modus operandi and harness is what this repo implements; the code here is independent, the pattern is shared.</p>
+<h2 class="section-title">Lineage - the Storytold craft-app pattern</h2>
+<p>Storytold ArtCraft (storytold/artcraft - &quot;the IDE for artists&quot;) was the starting point. The 16 craft apps in the Storytold stable each ship one binary that is both the human CLI and the agent MCP server (stdio), headless-first, with <code>run.json</code> + report artifacts. That modus operandi and harness is what this repo implements; the code here is independent, the pattern is shared.</p>
 
   
   

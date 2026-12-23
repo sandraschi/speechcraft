@@ -1,4 +1,4 @@
-# SpeechCraft — Product Requirements Document (PRD)
+# SpeechCraft - Product Requirements Document (PRD)
 
 **Document Identifier:** `CRAFT-PRD-2026-SPEECH-001`  
 **Version:** 1.0.0  

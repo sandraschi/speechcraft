@@ -1,4 +1,4 @@
-# SpeechCraft — Tiered Execution Plan
+# SpeechCraft - Tiered Execution Plan
 
 **Parent Standard:** [`RUST_ARTCRAFT_STANDARD.md`](../../mcp-central-docs/standards/RUST_ARTCRAFT_STANDARD.md)  
 **Menu Bar Standard:** [`CRAFT_MENU_BAR_STANDARD.md`](../../mcp-central-docs/standards/rust-artcraft/CRAFT_MENU_BAR_STANDARD.md)  
@@ -18,7 +18,7 @@ Tier 1: Core Engine ──> Tier 2: MCP / CLI ──> Tier 3: Desktop UI ──>
 
 ## Tier Specifications
 
-### Tier 1 — Core Acoustic DSP & Intent Engine (`speechcraft-dsp`, `speechcraft-core`)
+### Tier 1 - Core Acoustic DSP & Intent Engine (`speechcraft-dsp`, `speechcraft-core`)
 - [x] L1 `Command::dispatch` universal voice execution bus.
 - [x] Live `cpal` microphone audio capture with linear resampling.
 - [x] Spectral band analyzer and keyword pattern detector.
@@ -26,18 +26,18 @@ Tier 1: Core Engine ──> Tier 2: MCP / CLI ──> Tier 3: Desktop UI ──>
 - [x] Local voice-intent HTTP broadcaster (`POST /api/voice/intent`).
 - [x] `#![forbid(unsafe_code)]` and zero-panic clippy lints.
 
-### Tier 2 — Headless Driver & FastMCP (`speechcraft-mcp`)
+### Tier 2 - Headless Driver & FastMCP (`speechcraft-mcp`)
 - [x] Unified CLI `speechcraft-cli` with `--json` output.
 - [x] FastMCP stdio server communicating over JSON-RPC 2.0.
 - [x] Deterministic DSP analysis on fixture audio files.
 - [x] Headless `--smoke` verification without window initialization.
 
-### Tier 3 — Desktop Workstation UI (`speechcraft-app`)
+### Tier 3 - Desktop Workstation UI (`speechcraft-app`)
 - [x] Immediate-mode `egui` 0.37 / `wgpu` workstation.
 - [x] Live input VU meter, spectral waterfall, and microphone controls.
 - [x] Speaker voiceprint enrollment matrix and intent log monitor.
 
-### Tier 4 — Craft Menu Bar Standard, Help Suite & Hardened Verification
+### Tier 4 - Craft Menu Bar Standard, Help Suite & Hardened Verification
 - [x] Universal menu bar (`File`, `Edit`, `View`, `Studio`, `Voice Bus`, `Window`, `Help`) with `switch_on_hover`.
 - [x] Mandatory 5-dialog Help suite (`Command Palette...` `Ctrl+K`, `Keyboard Shortcuts...` `F1`, `Project Files & Docs...` with embedded `HELP.md` + bundled `SKILL.md`, `Licenses & Notices...`, `About SpeechCraft`).
 - [x] Fleet UI/UX Pattern 2 adherence: Dashboard landing screen, switchable top Buttonbar (`Ctrl+B`), Left Sidebar (`Ctrl+Shift+B`), Right Chat Dock (`Ctrl+J`), panel visibility managed via `View` / `Window`, full `craft-biz-ui` skinning (`BaroqueGold` + 11 skins).
