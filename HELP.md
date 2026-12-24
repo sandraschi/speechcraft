@@ -45,7 +45,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 
 ### For agents (MCP) (`speechcraft-mcp`, no arguments)
 - Until 2026-12-24 this section was headed "MCP Server (`speechcraft-mcp --mcp`)". There is no `--mcp` flag; the stdio server starts when `speechcraft-mcp` is run with no arguments.
-- Speaks MCP JSON-RPC over stdio with 24 tools: speech (`speechcraft_speak`, `speechcraft_stop_speaking`, `speechcraft_voices`), offline transcription (`speechcraft_transcribe`, `speechcraft_models`), status and devices, the voice bus (`speechcraft_route_intent`, `speechcraft_probe_router`), the timeline and its WAV export, settings, the bundled skill, and the shared LLM configuration. Tools that only read carry `readOnlyHint`. Three older tools (`speechcraft_synthesize`, `speechcraft_configure_wake`, `speechcraft_verify_voiceprint`) say in their descriptions that they are legacy or experimental.
+- Speaks MCP JSON-RPC over stdio with 23 tools: speech with Gemini or an offline voice (`speechcraft_speak` with `engine: gemini` or `local`, `speechcraft_stop_speaking`, `speechcraft_voices`), offline transcription (`speechcraft_transcribe`, `speechcraft_models`), status and devices, the voice bus (`speechcraft_route_intent`, `speechcraft_probe_router`), the timeline and its WAV export, settings, the bundled skill, and the shared LLM configuration. Tools that only read carry `readOnlyHint`. Two older tools (`speechcraft_synthesize`, `speechcraft_verify_voiceprint`) say in their descriptions that they are test tones or experimental; `speechcraft_configure_wake` was removed on 2026-12-24.
 - Register with Claude Desktop, Cursor, or Antigravity via `scripts\install-craft.ps1 -RegisterClients`.
 
 ## Tips & Tricks
@@ -70,7 +70,8 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - Done (checked 2026-12-24, the server answers `resources/list` and `resources/read`): Bundled `skills/speechcraft-workflow/SKILL.md` MCP resources (`skill://`) per `CRAFT_SKILLS_AND_CHAT_STANDARD`.
 - Persisting `show_buttonbar` / `show_left_sidebar` / `show_chat_dock` layout flags into `settings.json`.
 - Done 2026-12-24: the Cockpit's simulated `VoiceBusManager` dispatch card now sends real requests to the bus.
-- Offline text-to-speech, a trained speaker model for the Voiceprint Vault, choosing the playback device, MP3/FLAC export. The full list is in `docs/gaps.md`.
+- A trained speaker model for the Voiceprint Vault, MP3/FLAC export. The full list is in `docs/gaps.md`.
+- Done 2026-12-24: choosing the playback device (Settings or Audio Cockpit) and offline text-to-speech (install a voice in Settings, then pick "Offline voice"; not yet run with a real voice, see `docs/gaps.md`).
 
 ## Other Crafts
 

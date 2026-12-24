@@ -8,13 +8,13 @@ The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 
 | Gap | What happens today |
 |---|---|
-| Offline text-to-speech | None. Speaking text needs Google Gemini 3.8 Flash TTS and a key. The offline "test tone" is a tone, not a voice. |
+| Offline text-to-speech | Built 2026-12-24 (Piper or Kokoro through sherpa-onnx, `engine: local`), see "Partly built". Before that: none, speaking text needed Google Gemini 3.8 Flash TTS and a key. The offline "test tone" is a tone, not a voice. |
 | Speaker verification | The Voiceprint Vault compares 32 loudness and zero-crossing values. It is not a trained speaker model and must not gate anything. A real one needs a speaker-embedding model (sherpa-onnx ships several). |
-| Choosing the playback device | Sound plays on the Windows default output. The speaker picker is saved but not applied. |
+| Choosing the playback device | Closed 2026-12-24: the picked speaker is used for all playback. Not yet checked by ear with two outputs. |
 | Per-paragraph prosody in the timeline | One style line applies to the whole timeline. Each paragraph keeps its own voice only. |
 | Audio import, trimming, crossfades | The timeline is text in, one WAV out. It is not an audio editor. |
 | MP3, FLAC or Opus export | WAV only (16-bit PCM). |
-| True-peak limiting | The export holds the sample peak under -1 dBFS. Inter-sample (true) peaks are not measured. |
+| True-peak limiting | Since 2026-12-24 the export measures the true peak (4x oversampled) and holds the gain so it stays under -1 dBTP. There is still no look-ahead limiter: a loud peak lowers the whole file instead of being limited. |
 | Translated interface | Menus and main headings exist in seven languages. Panel text is English. |
 | Tests that open a microphone or call Gemini | Thirteen tests need the local models, a key or a device and are skipped by default. Nothing in the test suite calls a cloud API or opens an audio device. |
 
@@ -23,11 +23,12 @@ The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 | Area | State |
 |---|---|
 | Fish Realtime in the Live tab | The provider picker is there and sends the right request. It has not been run against Fish Audio: no Fish key was available when it was written. |
-| Timers ("set timer 5 minutes") | Ring in the desktop app while it is open. A timer set through the MCP server is stored but rings nowhere. |
-| Live "activity ribbon" in the Gemini Live tab | Shows the session state (idle, listening, speaking). It is not a level meter. |
-| Legacy wake detector (`speechcraft_configure_wake`) | Still in the code and the MCP catalog, marked LEGACY. It cannot recognise words. The working wake word is the Local Listener (sherpa-onnx). |
-| `SttProvider` / `TtsProvider` in `settings.json` | Kept so old files still load. They select nothing. |
-| Source file sizes | `speechcraft-app/src/main.rs` and `speechcraft-mcp/src/main.rs` are above the fleet's 600 to 800 line guide. |
+| Timers ("set timer 5 minutes") | Ring in the desktop app while it is open. Since 2026-12-24 a timer set through the MCP server rings on the speakers while that server process runs. Timers are not saved: a restart loses them. |
+| Offline voice (`engine: local`) | The code path is built and unit-tested with fake voice folders. It has not been run with a real Piper or Kokoro voice: none was downloaded when it was written. The prosody sliders do not shape it, only the rate does. |
+| Live "activity ribbon" in the Gemini Live tab | Replaced 2026-12-24 by a plain state line (not connected, connecting, listening, the model is speaking). There is no level meter in the Live tab. |
+| Legacy wake detector (`speechcraft_configure_wake`) | Removed 2026-12-24, code and tool. The working wake word is the Local Listener (sherpa-onnx). |
+| `SttProvider` / `TtsProvider` in `settings.json` | Removed 2026-12-24. Old files still load (a test covers it); the fields are ignored and not written back. |
+| Source file sizes | Split 2026-12-24: both `main.rs` files are under 600 lines. `live_ui.rs` (about 870 lines) is still above the guide. |
 
 ## Needs a person at the computer
 

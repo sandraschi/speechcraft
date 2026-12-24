@@ -52,17 +52,17 @@ what is missing: [docs/gaps.md](docs/gaps.md).
 | Fish Audio Realtime as second live provider | Partial | Engine tested against a fake server; the app picker was added 2026-12-24 and has not been run against Fish Audio (no key). |
 | Local wake word, VAD and transcription (sherpa-onnx) | Implemented | Local Listener tab, `speechcraft-mcp listen`, MCP `speechcraft_transcribe`. Models are downloaded once. |
 | Fleet voice bus client | Implemented | Real HTTP POST to fleet-agent on 10996. An unreachable bus is reported as unreachable, nothing is made up. |
-| Timers by voice or typed command | Partial | Ring in the desktop app while it is open; a timer set over MCP is stored but rings nowhere. |
-| Spoken timeline with WAV export at -16 LUFS | Implemented | ITU-R BS.1770 K-weighting and gating, sample-peak ceiling -1 dBFS. No true-peak limiter. |
+| Timers by voice or typed command | Implemented | Ring in the desktop app while it is open. A timer set over MCP rings on the speakers while that MCP server process is still running; the result says so (`rings`). Timers do not survive a restart. |
+| Spoken timeline with WAV export at -16 LUFS | Implemented | ITU-R BS.1770 K-weighting and gating, gain held so the true peak (4x oversampled) stays under -1 dBTP; the status line reports true peak and sample peak. Measured, not a look-ahead limiter. |
 | Live spectrum, waveform and level of the microphone | Implemented | Real FFT; flat when the microphone is off. |
 | Prosody sliders | Partial | They build a Gemini style line. They are not phoneme or pitch control of the speech. |
 | Voiceprint compare | Partial | 32 hand-made features, experimental. Not authentication. |
 | Saved state (settings, timeline, voiceprints) | Implemented | JSON under `%LOCALAPPDATA%\speechcraft`. |
-| MCP server (stdio, 24 tools) | Implemented | Legacy tone tools are marked LEGACY in their descriptions. |
+| MCP server (stdio, 23 tools) | Implemented | Tone tools are marked TEST TONE in their descriptions. The legacy wake tool was removed on 2026-12-24. |
 | In-app help, onboarding checklist, document stack | Implemented | README, HELP, changelog, gaps and the audit reports are readable inside the app. |
-| Offline text-to-speech | Planned | None today. |
+| Offline text-to-speech (Piper or Kokoro through sherpa-onnx) | Partial | Built 2026-12-24: `engine: local` in `speechcraft_speak`, `--say --engine local`, the app's Speak buttons and the timeline export use an installed voice when chosen or when no Gemini key is stored. Voices are installed from Settings or with `scripts\fetch-models.ps1 -Only voice-en,voice-de` (about 65 MB each). Not yet run with a real voice on this machine: no voice was downloaded when it was written. |
 | Trained speaker verification | Planned | Needs a speaker-embedding model. |
-| Choosing the playback device | Planned | Sound plays on the Windows default output. |
+| Choosing the playback device | Implemented | The speaker picked in Settings or the Audio Cockpit is used for speech, tones, timer rings and Gemini Live, in the app, the CLI and the MCP server. A saved device that is gone falls back to the Windows default. Checked by unit test and by build, not by ear with two outputs. |
 | MP3, FLAC or Opus export, audio editing | Planned | WAV only. |
 
 ## Capabilities & Architecture
@@ -124,7 +124,7 @@ cargo run -p speechcraft-mcp -- --synthesize "Hello fleet"
 cargo run -p speechcraft-mcp -- --list-devices
 ```
 
-## MCP tools (stdio, 24 tools)
+## MCP tools (stdio, 23 tools)
 
 (This section was headed "FastMCP Tools (Port 14132)" until 2026-12-24. The server is hand-written
 Rust, and stdio has no port.)
@@ -147,7 +147,7 @@ scaffolding described above; `speechcraft_speak` is real speech.
 - `speechcraft_stop_speaking`: Stop what is being spoken.
 - `speechcraft_voices`: The 30 Gemini voices with gender and character.
 
-Added since that list was written (24 tools in total, same list as `mcpb/manifest.json`):
+Added since that list was written (23 tools in total since 2026-12-24, same list as `mcpb/manifest.json`):
 
 - `speechcraft_transcribe`: Transcribe a WAV file offline with the local sherpa-onnx models.
 - `speechcraft_models`: Which local speech models are installed.
@@ -163,6 +163,12 @@ State on 2026-12-24: `speechcraft_export_wav` now uses the BS.1770 loudness code
 `speechcraft_synthesize` and `speechcraft_configure_wake` are marked LEGACY (tones and synthetic
 templates); `speechcraft_verify_voiceprint` compares hand-made features and is not authentication;
 `speechcraft_route_intent` really posts to the router.
+
+Changed later on 2026-12-24: `speechcraft_configure_wake` and the energy-template detector behind
+it are removed (the working wake word is `speechcraft-mcp listen`). `speechcraft_speak` takes
+`engine` (`gemini` or `local`) and `speed`; `speechcraft_voices` also lists the installed offline
+voices; `speechcraft_export_wav` reports `true_peak_db`; a timer set with `speechcraft_route_intent`
+rings while the server runs.
 
 ## Real speech: Gemini 3.8 Flash TTS (added 2026-12-03)
 
