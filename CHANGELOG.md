@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased - tier 2, first block (2026-12-24)
+
+Not released.
+
+### Added
+- **Health report.** `GET /api/v1/health` now says what works: whether anything can speak and
+  with which engine, the installed models, the microphones and the speaker, the voice bus
+  router, the always-on listener and whether a live session runs. `ok` is true only when
+  `problems` is empty, and each problem is a sentence ("no microphone found"). `?deep=true` also
+  tries a TCP connect to the router; without it no connection is opened. `model`, `key` and
+  `endpoints` stay where they were. The same report: `speechcraft-mcp --health [--deep]`
+  (exit code 1 when something is missing).
+- **Listener heartbeat.** The always-on listener writes `listener.json` in the data folder every
+  5 s and marks it stopped when it ends. A heartbeat older than 15 s is reported as `stale`: the
+  listener died without saying so. The app's footer shows "Listener: on (hey jarvis)", "off" or
+  "stopped answering", also for a listener run as `speechcraft-mcp listen`.
+- **Loopback tests.** Two tests send a sentence through the offline voice and back through the
+  offline transcriber, once in memory and once through a WAV file, and compare the words. They
+  need the local models and are skipped by default:
+  `cargo test -p speechcraft-local --test model_tests -- --ignored offline_voice`.
+
+### Checked
+- Run for real on 2026-12-24: the health report on this computer (all present, router
+  reachable), a listener started and seen as `listening`, then killed and seen as `stale` after
+  23 s with exit code 1; both loopback tests pass with the Lessac voice and Parakeet.
+- Not done: a tray icon for the listener; the loopback tests in CI (the models are not there).
+
 ## Unreleased - audit fixes of 2026-12-24
 
 Not released. Based on `docs/audit/AUDIT_2026-12-24.md`. Not run: any Gemini or Fish call, the

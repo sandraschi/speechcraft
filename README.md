@@ -192,7 +192,7 @@ Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, t
 
 | Route | What it does |
 |---|---|
-| `GET /api/v1/health` | Up, model, where the key comes from (never the key) |
+| `GET /api/v1/health` | Up, model, where the key comes from (never the key); since 2026-12-24 also `ok` and `problems`, the speech engine, installed models, microphones and speaker, the always-on listener (`listening`, `stopped`, `stale`) and, with `?deep=true`, whether the voice bus router answers. Same report: `speechcraft-mcp --health` |
 | `GET /api/v1/voices` | The voices |
 | `POST /api/v1/speak` | `{text, voice?, style?, model?}`, answers when spoken; `?wait=false` answers at once |
 | `POST /api/v1/tts` | Same body, returns `audio/wav` without playing |

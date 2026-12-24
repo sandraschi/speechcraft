@@ -52,6 +52,14 @@ work without a key once a voice is installed) and has spoken from the CLI with a
 English only (no German lexicon upstream); the app's buttons were not clicked; see
 `docs/gaps.md`.
 
+State later on 2026-12-24 (first tier 2 block): the health endpoint and the loopback tests are
+built and were run for real. Health: `GET /api/v1/health` and `speechcraft-mcp --health` report
+speech, models, audio devices, bus and the listener's heartbeat; the app's footer shows the
+listener state. Still open in that row: the tray icon. Loopback: two tests (in memory, through a
+WAV file) pass with the installed voice and Parakeet; they are skipped by default and are not in
+CI, because the models are not there. Open: speaker identification, streaming transcription
+(both need a model download).
+
 | Item | Why | Done when |
 |---|---|---|
 | Offline text-to-speech | Today nothing speaks without Google. Piper or Kokoro through sherpa-onnx (already a dependency) gives a voice with no key and no network. | `speechcraft_speak` has `engine: local`, the Dashboard works with no key, and the timeline can export offline. |
@@ -70,9 +78,20 @@ English only (no German lexicon upstream); the app's buttons were not clicked; s
 | Multi-speaker Gemini TTS | Gemini supports two speakers in one request; useful for dialogue. |
 | Waveform view of the exported file | Only if narration becomes a real use. |
 
+## Voice cloning (planned; moved here from "Not planned" on 2026-12-24)
+
+Sandra, in chat on 2026-12-24: voice cloning "has legitimate uses". The earlier line here
+("Legal and consent questions outweigh the use here") was the agent's own call and is withdrawn.
+
+| Item | Note |
+|---|---|
+| Clone a voice from a reference recording | For the user's own voice or a voice whose owner agreed: narration in one's own voice, a fixed character voice, voice banking. |
+| Route to check first | Fish Audio, which SpeechCraft already talks to, takes a reference recording. Not yet checked against its current API. |
+| Local route | A zero-shot voice through sherpa-onnx, if a model it supports does this. Not yet checked against its docs; needs a model download. |
+| Done when | A recording of at least a few seconds gives a named voice that `speechcraft_speak` and the timeline can use, and the loopback test understands it. |
+
 ## Not planned
 
-- Voice cloning. Legal and consent questions outweigh the use here.
 - A full audio editor. Audacity and Reaper exist.
 - Using the voiceprint for access control, in any form.
 
