@@ -133,3 +133,72 @@ fn parakeet_transcribes_german() {
     let r = t.transcribe_file(&p).expect("de.wav");
     assert_eq!(r.text, "Alles hat ein Ende, nur die Wurst hat zwei.");
 }
+
+/// Words of `text` in lower case without punctuation, joined by single spaces.
+fn plain(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Loopback: text to the offline voice, the voice's samples to the transcriber, and the
+/// transcript must hold the words that went in. Covers model loading, the lexicon, the
+/// sample rate handed over (the voice speaks at 22.05 kHz, the transcriber hears 16 kHz)
+/// and the level of the audio. Needs `scripts/fetch-models.ps1 -Only voice-en` and Parakeet.
+#[test]
+#[ignore = "needs local models and an offline voice"]
+fn offline_voice_is_understood_by_the_transcriber() {
+    let root = model_root();
+    let installed = speechcraft_local::tts::voices(&root);
+    let voice = speechcraft_local::tts::pick(&installed, None).expect("no offline voice installed");
+    let sentence = "The quick brown fox jumps over the lazy dog.";
+    let speech =
+        speechcraft_local::tts::synthesize(voice, sentence, 1.0, 0).expect("synthesis failed");
+
+    let t = Transcriber::open(&root, Engine::Parakeet, 2).expect("parakeet");
+    let heard = t.transcribe_at(speech.sample_rate as i32, &speech.samples);
+    assert_eq!(
+        plain(&heard.text),
+        plain(sentence),
+        "voice {} at {} Hz, {:.1} s",
+        speech.voice,
+        speech.sample_rate,
+        heard.seconds
+    );
+}
+
+/// The same loop through a WAV file on disk, as the timeline export and
+/// `speechcraft_transcribe` use it.
+#[test]
+#[ignore = "needs local models and an offline voice"]
+fn offline_voice_survives_a_wav_file() {
+    let root = model_root();
+    let installed = speechcraft_local::tts::voices(&root);
+    let voice = speechcraft_local::tts::pick(&installed, None).expect("no offline voice installed");
+    let sentence = "Please open the garage door at seven thirty.";
+    let speech =
+        speechcraft_local::tts::synthesize(voice, sentence, 1.0, 0).expect("synthesis failed");
+
+    let path =
+        std::env::temp_dir().join(format!("speechcraft_loopback_{}.wav", std::process::id()));
+    assert!(
+        speechcraft_local::sherpa_onnx::write(
+            &path.to_string_lossy(),
+            &speech.samples,
+            speech.sample_rate as i32
+        ),
+        "could not write {}",
+        path.display()
+    );
+    let t = Transcriber::open(&root, Engine::Parakeet, 2).expect("parakeet");
+    let heard = t.transcribe_file(&path).expect("read the WAV back");
+    let _ = std::fs::remove_file(&path);
+    let text = plain(&heard.text);
+    for word in ["open", "garage", "door", "seven", "thirty"] {
+        assert!(text.contains(word), "missing {word:?} in {text:?}");
+    }
+}

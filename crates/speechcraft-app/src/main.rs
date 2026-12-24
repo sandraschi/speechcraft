@@ -122,6 +122,9 @@ pub struct SpeechCraftApp {
     /// Ids of the installed offline voices, re-read every few seconds.
     pub offline_voices: Vec<String>,
     pub offline_voices_checked: Option<std::time::Instant>,
+    /// The always-on listener as its heartbeat file reports it (text, is a fault),
+    /// re-read with the offline voices. It may run in another process.
+    pub listener_label: (String, bool),
 
     // Voice-bus router + AI provider state (honest live/fallback)
     pub router_url: String,

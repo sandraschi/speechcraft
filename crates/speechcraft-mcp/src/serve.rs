@@ -1,7 +1,9 @@
 //! The speak endpoints on 127.0.0.1:14132 (`speechcraft-mcp --serve`). Local only, JSON in and
 //! out, one thread per request so `stop` can interrupt a voice that is speaking.
 //!
-//! - `GET  /api/v1/health`  version, key source (never the key), model
+//! - `GET  /api/v1/health`  version, key source (never the key), model, and what works now:
+//!   speech engine, models, audio devices, listener, `ok` + `problems` (`?deep=true` also
+//!   probes the voice bus router); see `speechcraft_core::health`
 //! - `GET  /api/v1/voices`  the 30 Gemini voices with gender and character
 //! - `POST /api/v1/speak`   `{text, voice?, style?, model?, wait?}` speaks on this computer
 //! - `POST /api/v1/tts`     same body, returns `audio/wav` without playing
@@ -34,7 +36,6 @@ use speechcraft_core::live::session::{
     manager, LiveContextUpdate, LiveStart, LiveUpdate, OpenedAudio, StartError,
 };
 use speechcraft_core::speak::{self, SpeakRequest};
-use speechcraft_core::APP_VERSION;
 use std::io::Read;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -301,21 +302,30 @@ fn read_speak(req: &mut Request) -> Result<SpeakRequest, String> {
 pub fn handle(mut req: Request) {
     let path = req.url().split('?').next().unwrap_or("").to_owned();
     match (req.method().clone(), path.as_str()) {
-        (Method::Get, "/api/v1/health" | "/health") => reply_json(
-            req,
-            200,
-            &json!({
-                "ok": true, "name": "speechcraft", "version": APP_VERSION,
-                "model": speak::DEFAULT_MODEL, "key": speak::key_source(),
-                "endpoints": [
-                    "/api/v1/speak", "/api/v1/tts", "/api/v1/stop", "/api/v1/voices",
-                    "/api/v1/live/start", "/api/v1/live/stop", "/api/v1/live/update",
-                    "/api/v1/live/context", "/api/v1/live/video",
-                    "/api/v1/live/talk", "/api/v1/live/gate", "/api/v1/live/events",
-                    "/api/v1/live/status",
-                ],
-            }),
-        ),
+        (Method::Get, "/api/v1/health" | "/health") => {
+            // Always 200 while the service answers; `ok` and `problems` say what works.
+            // `model` and `key` stay at the top level for clients written before 0.3.1.
+            let deep = req.url().contains("deep=true");
+            let mut report = speechcraft_core::health::report(deep);
+            report["model"] = json!(speak::DEFAULT_MODEL);
+            report["key"] = json!(speak::key_source());
+            report["endpoints"] = json!([
+                "/api/v1/speak",
+                "/api/v1/tts",
+                "/api/v1/stop",
+                "/api/v1/voices",
+                "/api/v1/live/start",
+                "/api/v1/live/stop",
+                "/api/v1/live/update",
+                "/api/v1/live/context",
+                "/api/v1/live/video",
+                "/api/v1/live/talk",
+                "/api/v1/live/gate",
+                "/api/v1/live/events",
+                "/api/v1/live/status",
+            ]);
+            reply_json(req, 200, &report);
+        }
         (Method::Post, "/api/v1/live/start") => live_start(req),
         (Method::Post, "/api/v1/live/stop") => live_stop(req),
         (Method::Post, "/api/v1/live/update") => live_update(req),

@@ -14,6 +14,7 @@
 #![deny(clippy::todo)]
 
 pub mod dispatch;
+pub mod health;
 pub mod i18n;
 pub mod listen;
 pub mod live;

@@ -42,6 +42,16 @@ struct Args {
     #[arg(long)]
     list_devices: bool,
 
+    /// Print the health report as JSON (speech, models, audio devices, listener) and
+    /// exit 0 when nothing is missing, 1 when something is. With --deep the voice bus
+    /// router is probed too.
+    #[arg(long)]
+    health: bool,
+
+    /// With --health: also try a TCP connect to the voice bus router.
+    #[arg(long)]
+    deep: bool,
+
     #[arg(long)]
     synthesize: Option<String>,
 
@@ -341,6 +351,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             &store,
         );
         println!("{}", serde_json::to_string_pretty(&synth_res)?);
+        return Ok(());
+    }
+
+    if args.health {
+        speechcraft_core::speak::apply_saved_settings();
+        let report = speechcraft_core::health::report(args.deep);
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if report["ok"] != true {
+            std::process::exit(1);
+        }
         return Ok(());
     }
 

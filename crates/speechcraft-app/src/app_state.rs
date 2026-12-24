@@ -97,6 +97,7 @@ impl SpeechCraftApp {
             local_voice,
             offline_voices,
             offline_voices_checked: Some(std::time::Instant::now()),
+            listener_label: listener_label(&speechcraft_core::health::listener_state()),
             router_url,
             speak_reply,
             router_reachable: None,
@@ -179,6 +180,7 @@ impl SpeechCraftApp {
                 .into_iter()
                 .map(|v| v.id)
                 .collect();
+            self.listener_label = listener_label(&speechcraft_core::health::listener_state());
             self.offline_voices_checked = Some(std::time::Instant::now());
         }
     }
@@ -282,5 +284,49 @@ impl SpeechCraftApp {
             .map(|d| d.name.as_str())
             .unwrap_or("mic");
         self.audio_source_note = format!("LIVE MIC - {dev} ({} samples buffered)", total);
+    }
+}
+
+/// Footer text for the always-on listener from `health::listener_state`, and whether
+/// it is a fault. Off is a state, not a fault; a heartbeat that went silent is one.
+pub fn listener_label(state: &serde_json::Value) -> (String, bool) {
+    match state["state"].as_str().unwrap_or("stopped") {
+        "listening" => {
+            let wake: Vec<&str> = state["wake"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|w| w.as_str()).collect())
+                .unwrap_or_default();
+            let text = if wake.is_empty() {
+                "Listener: on".to_string()
+            } else {
+                format!("Listener: on ({})", wake.join(", "))
+            };
+            (text, false)
+        }
+        "stale" => ("Listener: stopped answering".to_string(), true),
+        _ => ("Listener: off".to_string(), false),
+    }
+}
+
+#[cfg(test)]
+mod listener_label_tests {
+    use super::listener_label;
+    use serde_json::json;
+
+    #[test]
+    fn the_three_states_read_differently() {
+        assert_eq!(
+            listener_label(&json!({"state": "listening", "wake": ["hey jarvis"]})),
+            ("Listener: on (hey jarvis)".to_string(), false)
+        );
+        assert_eq!(
+            listener_label(&json!({"state": "stale"})),
+            ("Listener: stopped answering".to_string(), true)
+        );
+        assert_eq!(
+            listener_label(&json!({"state": "stopped"})),
+            ("Listener: off".to_string(), false)
+        );
+        assert_eq!(listener_label(&json!({})).0, "Listener: off");
     }
 }

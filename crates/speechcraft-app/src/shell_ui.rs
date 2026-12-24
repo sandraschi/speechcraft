@@ -349,6 +349,17 @@ impl SpeechCraftApp {
                             .size(11.0)
                             .color(palette.text_secondary),
                         );
+                        ui.separator();
+                        let (text, fault) = &self.listener_label;
+                        ui.label(egui::RichText::new(text).size(11.0).color(if *fault {
+                            palette.accent_warn
+                        } else {
+                            palette.text_secondary
+                        }))
+                        .on_hover_text(
+                            "The always-on listener, from its heartbeat file. It may run in \
+                             this window (Local page) or as speechcraft-mcp listen.",
+                        );
                     });
                 });
             });

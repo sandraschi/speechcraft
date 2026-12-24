@@ -484,7 +484,7 @@ impl SpeechCraftEngine {
 
 /// Best-effort TCP reachability probe for the fleet voice-bus router.
 /// Parses `http(s)://host:port/...`; returns (reachable, human detail). Never panics.
-fn probe_router_url(url: &str) -> (bool, String) {
+pub(crate) fn probe_router_url(url: &str) -> (bool, String) {
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
     let without_scheme = url

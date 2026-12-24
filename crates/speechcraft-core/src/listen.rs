@@ -357,6 +357,16 @@ pub fn run_with_callback(
         "emergency": listener.config().emergency,
         "router": listener.config().router_url
     }));
+    // Heartbeat for `/api/v1/health` and the app: marked stopped when this function
+    // ends, whichever way it ends.
+    let (mut beat, first_beat) = crate::health::BeatGuard::start(
+        audio.input_device(),
+        listener.config().engine.name(),
+        &listener.config().wake,
+    );
+    if let Err(e) = first_beat {
+        on_event(&json!({"event": "heartbeat_failed", "error": e}));
+    }
 
     let say = |text: &str, audio: &mut CpalAudio, on_event: &mut dyn FnMut(&Value)| {
         let req = SpeakRequest {
@@ -374,6 +384,7 @@ pub fn run_with_callback(
     };
 
     while !stop.load(Ordering::SeqCst) {
+        beat.tick();
         if let Some(f) = audio.failed() {
             return Err(format!("audio device lost: {}", f.message));
         }
