@@ -6,6 +6,7 @@
 #![deny(clippy::todo)]
 
 pub mod models;
+pub mod speaker;
 pub mod stt;
 pub mod tts;
 pub mod vad;

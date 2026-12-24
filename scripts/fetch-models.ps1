@@ -18,8 +18,16 @@
     sherpa-onnx 2.x has no built-in phonemizer, so a voice needs a pronunciation lexicon.
     Upstream publishes an English one only; that is why there is no German voice here.
 
+    More models, only when asked for:
+
+    - speaker      WeSpeaker CAM++ (29 MB)              tells enrolled voices apart
+    - stream-en    Kroko streaming zipformer, English   partial text while speaking
+    - stream-de    Kroko streaming zipformer, German    partial text while speaking
+    - voice-clone  Pocket TTS int8                      speaks in the voice of a recording
+
 .PARAMETER Only
-    Fetch just these: vad, kws, sensevoice, parakeet, voice-en.
+    Fetch just these: vad, kws, sensevoice, parakeet, voice-en,
+    speaker, stream-en, stream-de, voice-clone.
     The default is the four speech-to-text and wake-word models; voices are extra:
     .\scripts\fetch-models.ps1 -Only voice-en
 #>
@@ -36,7 +44,11 @@ $models = @(
     @{ id = 'sensevoice'; check = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\tokens.txt'; url = "$base/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"; archive = $true },
     @{ id = 'voice-en'; check = 'vits-piper-en_US-lessac-medium\tokens.txt'; url = "$base/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"; archive = $true },
     @{ id = 'voice-en'; check = 'lexicon-en-us.txt'; url = "$base/tts-models/lexicon-en-us.txt"; archive = $false },
-    @{ id = 'parakeet'; check = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\tokens.txt'; url = "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"; archive = $true }
+    @{ id = 'parakeet'; check = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\tokens.txt'; url = "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"; archive = $true },
+    @{ id = 'speaker'; check = 'wespeaker_en_voxceleb_CAM++.onnx'; url = "$base/speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx"; archive = $false },
+    @{ id = 'stream-en'; check = 'sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06\tokens.txt'; url = "$base/asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2"; archive = $true },
+    @{ id = 'stream-de'; check = 'sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06\tokens.txt'; url = "$base/asr-models/sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06.tar.bz2"; archive = $true },
+    @{ id = 'voice-clone'; check = 'sherpa-onnx-pocket-tts-int8-2026-01-26\vocab.json'; url = "$base/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2"; archive = $true }
 )
 
 foreach ($m in $models | Where-Object { $Only -contains $_.id }) {
