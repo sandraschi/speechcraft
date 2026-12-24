@@ -203,6 +203,11 @@ impl SpeechCraftApp {
                         &mut open_inline,
                         &mut open_pal,
                     );
+                    ui.separator();
+                    if ui.button("Welcome Screen...").clicked() {
+                        self.welcome.open = true;
+                        ui.close();
+                    }
                     if open_inline {
                         self.current_screen = StudioScreen::Help;
                     }

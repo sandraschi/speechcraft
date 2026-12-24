@@ -35,6 +35,8 @@ installer build.
   (23 tools now) and the `SttProvider` / `TtsProvider` settings. Old settings files still load.
 - The Live tab's animated bar row, which measured nothing, is a plain state line.
 - `main.rs` of the app and of the MCP server are split into modules under 600 lines.
+- Welcome screen on the craft 3-3-1 pattern (as in devcraft): one line of identity, three starter
+  cards, three readiness pills from real state, remembered "show on startup", Help menu entry.
 
 ### Added
 - MCP tools `speechcraft_transcribe` and `speechcraft_models` (24 tools in total).

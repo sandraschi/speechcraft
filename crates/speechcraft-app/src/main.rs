@@ -23,6 +23,7 @@ mod settings_ui;
 mod shell_ui;
 mod timeline_ui;
 mod vault_ui;
+mod welcome;
 
 use clap::Parser;
 use craft_biz_ui::help::{Dialog as HelpDialog, HelpState};
@@ -46,7 +47,8 @@ struct Args {
     smoke: bool,
 
     /// Open on this screen: dashboard, live, listener, cockpit, prosody, timeline,
-    /// vault, llm, settings or help.
+    /// vault, llm, settings or help; or `welcome` for the welcome screen. Any other
+    /// screen name skips the welcome screen.
     #[arg(long)]
     screen: Option<String>,
 }
@@ -91,6 +93,8 @@ pub struct SpeechCraftApp {
     pub is_authenticated: bool,
     pub auth_username: String,
     pub show_about_dialog: bool,
+    /// The welcome screen (open on start unless turned off; Help menu reopens it).
+    pub welcome: welcome::WelcomeState,
     pub status_msg: String,
 
     // Hardware Audio Input & Continuous Listener (LIVE path)
@@ -313,6 +317,29 @@ impl eframe::App for SpeechCraftApp {
 
         self.central(ui);
 
+        // The welcome screen, over everything else.
+        if self.welcome.open {
+            let ready = welcome::Readiness {
+                mic_count: self.input_devices.len(),
+                voice: self.can_speak().then(|| self.speech_engine_label()),
+                local_models: {
+                    let inv = &self.local_listener.inventory;
+                    inv.wake && inv.vad && inv.parakeet
+                },
+            };
+            match self.welcome.draw(ui.ctx(), &palette, APP_VERSION, &ready) {
+                welcome::WelcomeAction::SpeakSentence => {
+                    self.current_screen = StudioScreen::Dashboard;
+                }
+                welcome::WelcomeAction::TalkLive => self.current_screen = StudioScreen::GeminiLive,
+                welcome::WelcomeAction::ListenOffline => {
+                    self.current_screen = StudioScreen::LocalListener;
+                }
+                welcome::WelcomeAction::OpenHelp => self.current_screen = StudioScreen::Help,
+                welcome::WelcomeAction::EnterWorkspace | welcome::WelcomeAction::None => {}
+            }
+        }
+
         // 7. COMMAND PALETTE (Ctrl+K) + MODAL CRAFT HELP DIALOGS
         if let Some(cmd) = self.palette.render(ui.ctx(), &palette) {
             match cmd {
@@ -401,8 +428,13 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    let show_welcome = args
+        .screen
+        .as_deref()
+        .map(|s| s.trim().eq_ignore_ascii_case("welcome"));
     let start_screen = match args.screen.as_deref() {
         None => None,
+        Some(_) if show_welcome == Some(true) => None,
         Some(name) => match screen_from_name(name) {
             Some(s) => Some(s),
             None => {
@@ -422,6 +454,11 @@ fn main() -> eframe::Result<()> {
 
     if let Some(s) = start_screen {
         app.current_screen = s;
+    }
+    match show_welcome {
+        Some(true) => app.welcome.open = true,
+        Some(false) => app.welcome.open = false,
+        None => {}
     }
 
     let options = eframe::NativeOptions {
@@ -486,8 +523,9 @@ mod tests {
 
     #[test]
     fn tofu_glyph_guard_on_craft_ui_modules() {
-        let sources: [(&str, &str); 16] = [
+        let sources: [(&str, &str); 17] = [
             ("app_state.rs", include_str!("app_state.rs")),
+            ("welcome.rs", include_str!("welcome.rs")),
             ("shell_ui.rs", include_str!("shell_ui.rs")),
             ("cockpit_ui.rs", include_str!("cockpit_ui.rs")),
             ("timeline_ui.rs", include_str!("timeline_ui.rs")),

@@ -80,6 +80,7 @@ impl SpeechCraftApp {
             is_authenticated: false,
             auth_username: "mistress".to_string(),
             show_about_dialog: false,
+            welcome: welcome::WelcomeState::load(),
             status_msg: format!("SpeechCraft v{APP_VERSION} ready"),
             input_devices,
             selected_device_idx,
