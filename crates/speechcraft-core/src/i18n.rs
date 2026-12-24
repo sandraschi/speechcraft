@@ -262,7 +262,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::StopListening, AppLocale::Zh) => "停止唤醒监听",
 
         // Actions & Tools
-        (I18nKey::SpeakText, AppLocale::En) => "Speak with Gemini",
+        (I18nKey::SpeakText, AppLocale::En) => "Speak",
         (I18nKey::SpeakText, AppLocale::De) => "Sprache synthetisieren (TTS)",
         (I18nKey::SpeakText, AppLocale::Fr) => "Synthétiser la voix (TTS)",
         (I18nKey::SpeakText, AppLocale::Es) => "Sintetizar voz (TTS)",

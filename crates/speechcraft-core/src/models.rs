@@ -10,52 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum WakeKeyword {
-    HeyJarvis,
-    WakeyWakey,
-    Alexa,
-    HeyMycroft,
-    Custom(String),
-}
-
-impl WakeKeyword {
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        match self {
-            WakeKeyword::HeyJarvis => "hey_jarvis",
-            WakeKeyword::WakeyWakey => "wakeywakey",
-            WakeKeyword::Alexa => "alexa",
-            WakeKeyword::HeyMycroft => "hey_mycroft",
-            WakeKeyword::Custom(s) => s.as_str(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WakeWordConfig {
-    pub keyword: WakeKeyword,
-    pub vad_threshold: f32,
-    pub sensitivity: f32,
-    pub wake_greeting: String,
-    pub sleep_keyword: String,
-    pub is_listening: bool,
-    pub listen_command_seconds: u32,
-}
-
-impl Default for WakeWordConfig {
-    fn default() -> Self {
-        Self {
-            keyword: WakeKeyword::WakeyWakey,
-            vad_threshold: 0.5,
-            sensitivity: 0.5,
-            wake_greeting: "Hello, mistress.".to_string(),
-            sleep_keyword: "sleepsleep".to_string(),
-            is_listening: true,
-            listen_command_seconds: 6,
-        }
-    }
-}
+// The template wake detector (`WakeKeyword`, `WakeWordConfig`) was removed on 2026-12-24:
+// it could not recognise words. The working wake word is `speechcraft-local` (sherpa-onnx).
 
 /// Dispatched speech intent routed through the fleet voice command bus.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,23 +41,6 @@ impl Default for VoiceBusConfig {
             auto_start_listener: true,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SttProvider {
-    FunAsr,
-    WhisperLocal,
-    SherpaOnnx,
-    GeminiLive,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TtsProvider {
-    KokoroLocal,
-    Qwen3Tts,
-    HumeEvi,
-    ElevenLabs,
-    GeminiFlash,
 }
 
 /// Expressive vocal prosody shaping parameters.
@@ -152,44 +91,73 @@ pub struct VoiceprintProfile {
     pub embedding: Vec<f32>,
 }
 
-/// Persisted studio settings (audio, wake, bus, providers, UI).
+/// Which engine speaks text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechEngine {
+    /// Google Gemini Flash TTS: needs a key and a network.
+    #[default]
+    Gemini,
+    /// The offline voice in `speechcraft-local` (sherpa-onnx): needs the voice model.
+    Local,
+}
+
+impl SpeechEngine {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpeechEngine::Gemini => "gemini",
+            SpeechEngine::Local => "local",
+        }
+    }
+
+    /// `gemini` or `local`; anything else is `None`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "gemini" => Some(SpeechEngine::Gemini),
+            "local" | "offline" => Some(SpeechEngine::Local),
+            _ => None,
+        }
+    }
+}
+
+/// Persisted studio settings (audio, bus, speech engine, UI).
 /// Stored as JSON in `%LOCALAPPDATA%\speechcraft\settings.json` (see `storage`).
+///
+/// Files written before 2026-12-24 also carry `keyword`, `sensitivity`, `wake_greeting`,
+/// `sleep_keyword`, `listen_command_seconds`, `stt_provider` and `tts_provider`. Those
+/// selected nothing; they are ignored on load and dropped on the next save.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeechCraftSettings {
     pub input_device_name: Option<String>,
+    /// Where speech and tones are played. `None` is the Windows default output.
     pub output_device_name: Option<String>,
-    pub keyword: String,
-    pub sensitivity: f32,
+    /// RMS level above which the Cockpit shows "speech" (0.005..0.2).
     pub vad_threshold: f32,
-    pub wake_greeting: String,
-    pub sleep_keyword: String,
-    pub listen_command_seconds: u32,
     pub router_url: String,
     pub speak_reply: bool,
-    pub stt_provider: SttProvider,
-    pub tts_provider: TtsProvider,
+    /// The engine used when a caller does not name one.
+    pub speech_engine: SpeechEngine,
+    /// The offline voice used when a caller names none (a voice id); `None` picks the
+    /// first English voice installed.
+    pub local_voice: Option<String>,
     pub locale_code: String,
     pub dark_theme: bool,
 }
 
 impl Default for SpeechCraftSettings {
     fn default() -> Self {
-        let wake = WakeWordConfig::default();
         let bus = VoiceBusConfig::default();
         Self {
             input_device_name: None,
             output_device_name: None,
-            keyword: wake.keyword.as_str().to_string(),
-            sensitivity: wake.sensitivity,
-            vad_threshold: wake.vad_threshold,
-            wake_greeting: wake.wake_greeting,
-            sleep_keyword: wake.sleep_keyword,
-            listen_command_seconds: wake.listen_command_seconds,
+            vad_threshold: 0.02,
             router_url: bus.router_url,
             speak_reply: bus.speak_reply,
-            stt_provider: SttProvider::WhisperLocal,
-            tts_provider: TtsProvider::KokoroLocal,
+            speech_engine: SpeechEngine::Gemini,
+            local_voice: None,
             locale_code: "en".to_string(),
             dark_theme: true,
         }

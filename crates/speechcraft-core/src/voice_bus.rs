@@ -51,6 +51,43 @@ pub struct VoiceBusManager {
     pub last_reply: Option<String>,
 }
 
+/// Names the receiver of a typed or transcribed command. A first word that is a known
+/// fleet entity is the receiver and the rest is the command; anything else goes to `fritz`.
+#[must_use]
+pub fn extract_intent(transcript: &str, current_epoch: u64) -> SpeechIntent {
+    let trimmed = transcript.trim();
+    let (entity, command) = if let Some((ent, cmd)) = trimmed.split_once(' ') {
+        let ent_lower = ent.to_lowercase();
+        match ent_lower.as_str() {
+            "fritz" | "codercraft" | "robotcraft" | "opencode" | "calibre" | "plexy" | "dreame"
+            | "boomy" => (ent_lower, cmd.to_string()),
+            _ => ("fritz".to_string(), trimmed.to_string()),
+        }
+    } else {
+        ("fritz".to_string(), trimmed.to_string())
+    };
+    SpeechIntent {
+        intent_id: format!("INTENT-{current_epoch}"),
+        receiver_entity: entity,
+        raw_transcript: trimmed.to_string(),
+        action_command: command,
+        // Typed or already transcribed text: there is no recogniser score to report.
+        confidence: 1.0,
+        timestamp_epoch: current_epoch,
+    }
+}
+
+/// Waits `seconds`, then rings on this computer's speakers. The thread ends with the
+/// process, so a timer only rings while the program that set it is still running.
+pub fn ring_after(seconds: u64) {
+    let _ = std::thread::Builder::new()
+        .name("speechcraft-timer".to_string())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_secs(seconds));
+            let _ = speechcraft_dsp::player::ring();
+        });
+}
+
 /// Seconds for a spoken timer: "set timer 10m", "timer 90 seconds", "timer 1 hour".
 /// `None` when the command names no duration.
 #[must_use]
@@ -180,6 +217,17 @@ mod tests {
             confidence: 1.0,
             timestamp_epoch: 1000,
         }
+    }
+
+    #[test]
+    fn the_first_word_names_the_receiver_only_when_it_is_a_fleet_entity() {
+        let a = extract_intent("robotcraft rotate 90", 7);
+        assert_eq!(a.receiver_entity, "robotcraft");
+        assert_eq!(a.action_command, "rotate 90");
+        let b = extract_intent("  what time is it ", 7);
+        assert_eq!(b.receiver_entity, "fritz");
+        assert_eq!(b.action_command, "what time is it");
+        assert_eq!(extract_intent("status", 7).receiver_entity, "fritz");
     }
 
     #[test]

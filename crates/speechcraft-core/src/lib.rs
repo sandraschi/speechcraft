@@ -21,7 +21,6 @@ pub mod models;
 pub mod speak;
 pub mod storage;
 pub mod voice_bus;
-pub mod wake;
 
 pub use dispatch::{Command, SpeechCraftEngine};
 pub use models::*;
