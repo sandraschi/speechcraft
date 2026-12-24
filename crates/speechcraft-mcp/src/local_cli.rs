@@ -44,6 +44,9 @@ pub struct ListenArgs {
     /// parakeet (DE/EN/EU), sense_voice (JA/ZH/KO/EN), or cohere_transcribe (14-lang).
     #[arg(long)]
     engine: Option<String>,
+    /// Language of the text logged while you speak: en, de, or "" for none.
+    #[arg(long)]
+    partial: Option<String>,
     /// Microphone, part of its name.
     #[arg(long)]
     mic: Option<String>,
@@ -95,6 +98,14 @@ fn effective(a: &ListenArgs) -> Result<ListenConfig, String> {
     }
     if let Some(v) = &a.engine {
         c.engine = engine(v)?;
+    }
+    if let Some(v) = &a.partial {
+        if !["", "en", "de"].contains(&v.as_str()) {
+            return Err(format!(
+                "unknown partial language {v:?}: use en, de or \"\""
+            ));
+        }
+        c.partial.clone_from(v);
     }
     if a.mic.is_some() {
         c.mic.clone_from(&a.mic);

@@ -25,11 +25,15 @@ struct SharedEvents {
     downloading: bool,
     download_done: bool,
     last_error: Option<String>,
+    /// The command as understood so far; the final text once it is over.
+    hearing: String,
 }
 
 pub struct LocalListenerPanel {
     pub inventory: ModelInventory,
     pub engine: SttEngine,
+    /// Language of the text shown while speaking; empty for none.
+    pub partial: String,
     pub wake_phrase: String,
     pub emergency_phrase: String,
     pub router_url: String,
@@ -50,9 +54,11 @@ impl Default for LocalListenerPanel {
     fn default() -> Self {
         let root = model_root();
         let inventory = model_inventory(&root);
+        let partial = inventory.partial.first().cloned().unwrap_or_default();
         Self {
             inventory,
             engine: SttEngine::Parakeet,
+            partial,
             wake_phrase: "hey jarvis".to_string(),
             emergency_phrase: "stop all robots".to_string(),
             router_url: DEFAULT_ROUTER_URL.to_string(),
@@ -191,6 +197,7 @@ impl LocalListenerPanel {
             }
             s.running = true;
             s.last_error = None;
+            s.hearing.clear();
         }
         self.stop_flag.store(false, Ordering::SeqCst);
 
@@ -201,6 +208,7 @@ impl LocalListenerPanel {
             greeting: self.greeting.clone(),
             speak_replies: self.speak_replies,
             engine: self.engine,
+            partial: self.partial.clone(),
             mic: self.selected_mic.clone(),
             ..ListenConfig::default()
         };
@@ -214,6 +222,17 @@ impl LocalListenerPanel {
                 let shared_cb = Arc::clone(&shared);
                 let res = run_with_callback(cfg, &stop, move |v| {
                     let ev = v["event"].as_str().unwrap_or("event");
+                    if let Some(text) = v["text"]
+                        .as_str()
+                        .filter(|_| matches!(ev, "partial" | "heard"))
+                    {
+                        let mut s = shared_cb.lock().unwrap_or_else(|p| p.into_inner());
+                        s.hearing = text.to_string();
+                    }
+                    // Partial text has its own line; the log keeps what was final.
+                    if ev == "partial" {
+                        return;
+                    }
                     Self::push_event(&shared_cb, format!("[{ev}] {v}"));
                 });
                 let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
@@ -296,7 +315,7 @@ impl LocalListenerPanel {
         input_devices: &[InputDeviceInfo],
         status_msg: &mut String,
     ) {
-        let (running, downloading, download_done, last_error, lines) = {
+        let (running, downloading, download_done, last_error, lines, hearing) = {
             let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
             let done = std::mem::take(&mut s.download_done);
             (
@@ -305,6 +324,7 @@ impl LocalListenerPanel {
                 done,
                 s.last_error.clone(),
                 s.lines.clone(),
+                s.hearing.clone(),
             )
         };
         if download_done {
@@ -473,6 +493,27 @@ impl LocalListenerPanel {
                                 });
                             ui.end_row();
 
+                            ui.label("Live text:");
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut self.partial, String::new(), "Off");
+                                for (lang, label) in [("en", "English"), ("de", "German")] {
+                                    let there = self.inventory.partial.iter().any(|l| l == lang);
+                                    if ui
+                                        .add_enabled(
+                                            there,
+                                            egui::Button::selectable(self.partial == lang, label),
+                                        )
+                                        .on_disabled_hover_text(format!(
+                                            "Not installed: scripts\\fetch-models.ps1 -Only stream-{lang}"
+                                        ))
+                                        .clicked()
+                                    {
+                                        self.partial = lang.to_string();
+                                    }
+                                }
+                            });
+                            ui.end_row();
+
                             ui.label("Wake Phrase:");
                             ui.text_edit_singleline(&mut self.wake_phrase);
                             ui.label("Emergency:");
@@ -518,6 +559,15 @@ impl LocalListenerPanel {
                     }
                 });
             });
+
+        if running && !hearing.is_empty() {
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(format!("Hearing: {hearing}"))
+                    .size(16.0)
+                    .color(palette.text_primary),
+            );
+        }
 
         if let Some(err) = last_error {
             ui.add_space(4.0);

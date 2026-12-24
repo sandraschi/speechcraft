@@ -64,7 +64,7 @@ CI, because the models are not there. Open: speaker identification, streaming tr
 |---|---|---|
 | Offline text-to-speech | Today nothing speaks without Google. Piper or Kokoro through sherpa-onnx (already a dependency) gives a voice with no key and no network. | `speechcraft_speak` has `engine: local`, the Dashboard works with no key, and the timeline can export offline. |
 | Real speaker identification | The vault is labelled a toy because it is one. sherpa-onnx has speaker-embedding models. | Embeddings from a trained model; a measured false-accept rate on a small set; the warning box can go. DONE 2026-12-24: 0 false accepts in 768 one-second comparisons across 9 voices; not measured on microphone audio. |
-| Streaming transcription | The listener transcribes after the utterance ends. | Partial text appears while speaking (sherpa-onnx online model). |
+| Streaming transcription | The listener transcribes after the utterance ends. | Partial text appears while speaking (sherpa-onnx online model). DONE 2026-12-24 for English and German, in steps of about 1.3 s; tested on clips, not through a microphone. |
 | Health endpoint and tray state for the always-on listener | A service that listens should show that it does. | `/health` reports models, microphone and bus; the tray icon shows listening or stopped. |
 | Tests that exercise audio | Nothing opens a device or checks an end-to-end path. | A loopback test (WAV in, transcript out; text in, WAV out through the local voice) in CI. |
 

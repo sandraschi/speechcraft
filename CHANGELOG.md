@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased - tier 2, live text (2026-12-24)
+
+Not released.
+
+### Added
+- **Text while you speak.** After the wake phrase the listener shows the command as it is
+  understood so far: a "Hearing:" line on the Local Listener screen and `partial` events in
+  `speechcraft-mcp listen`. English or German (`--partial en|de|""`, "Live text" in the app), with
+  the streaming models `scripts\fetch-models.ps1 -Only stream-en,stream-de`. The final text still
+  comes from the offline model. Without a streaming model the listener works as before.
+- The health report lists the languages with a streaming model.
+
+### Checked
+- On real clips: the listener gives partial text before the final text and without the wake
+  phrase; both models use about 4 percent of real time with 2 threads.
+- The model works in blocks of about 1.3 s of speech, so the text grows in steps, not per word.
+- Not done: a spoken command through the microphone with the "Hearing:" line on screen.
+- Licence: upstream puts its community models under CC-BY-SA; that these files are the community
+  ones is taken from the sherpa-onnx release, not confirmed. They are downloaded, not shipped.
+
 ## Unreleased - tier 2, speaker identification (2026-12-24)
 
 Not released.
