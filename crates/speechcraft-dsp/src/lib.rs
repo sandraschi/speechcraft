@@ -9,15 +9,15 @@
 #![deny(clippy::todo)]
 
 pub mod capture;
-pub mod keyword;
 pub mod loudness;
+pub mod output;
 pub mod player;
 pub mod stream_player;
 pub mod synth;
 pub mod voiceprint;
 
 pub use capture::{resample_and_downmix, AudioCaptureError, AudioCaptureManager, InputDeviceInfo};
-pub use keyword::{KeywordMatchResult, KeywordMatcher, KEYWORD_WINDOW_SAMPLES};
+pub use output::{active_output_name, preferred_output, set_preferred_output};
 use serde::{Deserialize, Serialize};
 pub use synth::{AcousticSynthesizer, GeneratedAudioClip, OutputDeviceInfo, SynthError};
 pub use voiceprint::{

@@ -57,6 +57,10 @@ pub enum DashboardAction {
 
 pub struct DashboardSnapshot<'a> {
     pub gemini_key_source: &'a str,
+    /// What a Speak button uses now, e.g. "Gemini 3.8 Flash TTS" or "offline voice ...".
+    pub speech_label: String,
+    /// A Gemini key or an offline voice is there.
+    pub can_speak: bool,
     pub gemini_live_state: &'a str,
     pub local_models: &'a ModelInventory,
     pub models_downloading: bool,
@@ -96,6 +100,7 @@ impl DashboardPanel {
             voice: Some(voice.clone()),
             style: if style.is_empty() { None } else { Some(style) },
             model: None,
+            ..Default::default()
         };
         let (tx, rx) = mpsc::channel();
         self.speak_rx = Some(rx);
@@ -352,7 +357,11 @@ impl DashboardPanel {
                     ui.horizontal(|ui| {
                         status_led(ui, palette.accent_a);
                         ui.strong(
-                            RichText::new("Quick Speak (Gemini 3.8 Flash TTS)")
+                            RichText::new(if snap.can_speak {
+                                format!("Quick Speak ({})", snap.speech_label)
+                            } else {
+                                "Quick Speak (needs a Gemini key or an offline voice)".to_string()
+                            })
                                 .color(palette.accent_a)
                                 .size(15.5),
                         );
@@ -570,7 +579,9 @@ impl DashboardPanel {
         action: &mut Option<DashboardAction>,
     ) -> bool {
         let mic_ok = snap.mic_count > 0;
-        let key_ok = snap.gemini_key_source != "missing";
+        let has_key = snap.gemini_key_source != "missing";
+        // Either a key or an offline voice lets the app speak.
+        let key_ok = snap.can_speak;
         let models_ok =
             snap.local_models.wake && snap.local_models.vad && snap.local_models.parakeet;
         let done = [mic_ok, key_ok, models_ok]
@@ -583,7 +594,7 @@ impl DashboardPanel {
                 status_led(ui, palette.accent_ok);
                 ui.label(
                     RichText::new(
-                        "Setup complete: microphone, Gemini key and local models are in place.",
+                        "Setup complete: a microphone, a voice and the local models are in place.",
                     )
                     .color(palette.text_secondary),
                 );
@@ -641,11 +652,16 @@ impl DashboardPanel {
             step(
                 ui,
                 key_ok,
-                "2. A Gemini API key",
-                if key_ok {
-                    format!("from {}", snap.gemini_key_source)
+                "2. A voice: a Gemini API key or an offline voice",
+                if has_key {
+                    format!("Gemini key from {}", snap.gemini_key_source)
+                } else if key_ok {
+                    format!(
+                        "{} (no Gemini key: Gemini Live is not available)",
+                        snap.speech_label
+                    )
                 } else {
-                    "Needed to speak text and for Gemini Live. Free at aistudio.google.com/apikey; paste it below.".to_string()
+                    "A Gemini key (free at aistudio.google.com/apikey, paste it below) speaks and runs Gemini Live. Without one, install an offline voice in Settings.".to_string()
                 },
             );
             step(

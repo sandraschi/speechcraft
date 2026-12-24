@@ -7,7 +7,7 @@
 
 use crate::player::resample_linear;
 use crate::SynthError;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -117,10 +117,8 @@ impl StreamPlayer {
     fn build_stream(
         failed: Arc<AtomicBool>,
     ) -> Result<(cpal::Stream, Arc<Mutex<PlayQueue>>), SynthError> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| SynthError::DeviceUnavailable("no default output device".into()))?;
+        let (device, _fell_back) = crate::output::output_device()
+            .ok_or_else(|| SynthError::DeviceUnavailable("no output device".into()))?;
         let default_config = device
             .default_output_config()
             .map_err(|e| SynthError::ConfigError(e.to_string()))?;

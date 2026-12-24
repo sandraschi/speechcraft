@@ -411,46 +411,39 @@ impl GeminiLivePanel {
 
         ui.add_space(6.0);
 
-        // Live Speaking / Listening Energy Ribbon
-        let (ribbon_rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
-        if ui.is_rect_visible(ribbon_rect) {
-            let p = ui.painter();
-            p.rect_filled(ribbon_rect, 4.0, palette.canvas);
-            p.rect_stroke(
-                ribbon_rect,
-                4.0,
-                egui::Stroke::new(1.0, palette.card_border),
-                egui::StrokeKind::Inside,
-            );
-            let t = ui.input(|i| i.time) as f32;
-            let (col, amp) = if !active {
-                (palette.text_secondary.gamma_multiply(0.35), 0.12)
-            } else if self.live_state.starts_with("speaking") {
-                (palette.accent_a, 0.85)
-            } else if self.live_state.starts_with("gated") {
-                (palette.accent_b, 0.35)
-            } else if connecting {
-                (palette.accent_b, 0.45)
-            } else {
-                (palette.accent_ok, 0.55)
-            };
-            let bars = 48usize;
-            let bw = ribbon_rect.width() / bars as f32;
-            for i in 0..bars {
-                let phase = (i as f32 * 0.28 + t * if active { 6.0 } else { 1.2 })
-                    .sin()
-                    .abs();
-                let h = (ribbon_rect.height() - 4.0) * (0.15 + 0.85 * amp * phase);
-                let x = ribbon_rect.min.x + i as f32 * bw + 1.0;
-                let y = ribbon_rect.center().y - h * 0.5;
-                p.rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2((bw - 2.0).max(1.0), h)),
-                    1.5,
-                    col,
-                );
-            }
-        }
+        // Session state strip. It used to be an animated bar row that moved on a timer and
+        // measured nothing; a plain coloured label says the same thing without pretending.
+        let (strip_col, strip_text) = if !active {
+            (palette.text_secondary, "Not connected".to_string())
+        } else if connecting {
+            (palette.accent_b, "Connecting...".to_string())
+        } else if self.live_state.starts_with("speaking") {
+            (palette.accent_a, "The model is speaking".to_string())
+        } else if self.live_state.starts_with("gated") {
+            (
+                palette.accent_b,
+                "Microphone held back while the model speaks".to_string(),
+            )
+        } else {
+            (
+                palette.accent_ok,
+                format!("Listening ({})", self.live_state),
+            )
+        };
+        egui::Frame::NONE
+            .fill(palette.canvas)
+            .stroke(egui::Stroke::new(1.0, palette.card_border))
+            .corner_radius(4.0)
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (dot, _) =
+                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, strip_col);
+                    ui.label(egui::RichText::new(strip_text).color(strip_col).size(12.0));
+                });
+            });
         ui.add_space(6.0);
 
         // Session Configuration Card

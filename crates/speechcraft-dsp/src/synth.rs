@@ -180,12 +180,10 @@ impl AcousticSynthesizer {
         }
     }
 
-    /// Plays PCM samples through the host's default audio output device.
+    /// Plays PCM samples through the chosen output device (see `output`).
     pub fn play_samples(&mut self, samples: &[f32]) -> Result<(), SynthError> {
-        let device = self
-            .host
-            .default_output_device()
-            .ok_or_else(|| SynthError::DeviceUnavailable("No default output device".to_string()))?;
+        let (device, _fell_back) = crate::output::output_device()
+            .ok_or_else(|| SynthError::DeviceUnavailable("No output device".to_string()))?;
 
         let default_config = device
             .default_output_config()

@@ -412,6 +412,7 @@ pub fn serve_on(port: u16) -> Result<u16, String> {
 
 /// Serve until the process ends. Binds 127.0.0.1 only.
 pub fn run(port: u16) -> Result<(), String> {
+    speak::apply_saved_settings();
     let bound = serve_on(port)?;
     eprintln!(
         "[speechcraft] speak endpoints on http://127.0.0.1:{bound}/api/v1 (key: {})",

@@ -30,13 +30,15 @@ fn core_tools() -> Value {
     json!([
         {
             "name": "speechcraft_speak",
-            "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS (needs a Gemini key). Returns when it has been spoken. Changes nothing but sound.",
+            "description": "Speak text aloud on this computer. Engine gemini is Google Gemini 3.8 Flash TTS (needs a Gemini key and a network); engine local is an offline Piper or Kokoro voice (needs an installed voice, see speechcraft_voices). With no engine named, the saved default is used, or the offline voice when no key is stored. Returns when it has been spoken; the result names the provider used. Changes nothing but sound.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "text": { "type": "string", "description": "What to say, read verbatim." },
-                    "voice": { "type": "string", "description": "Gemini voice name (Orus, Charon, Kore...). Default Kore." },
-                    "style": { "type": "string", "description": "How to say it, e.g. 'deep, slow, dignified bass voice'. Not spoken." }
+                    "voice": { "type": "string", "description": "Gemini voice name (Orus, Charon, Kore...; default Kore), or for engine local the id of an installed offline voice or a part of it (e.g. thorsten)." },
+                    "engine": { "type": "string", "enum": ["gemini", "local"], "description": "Which engine speaks. Leave out for the default." },
+                    "speed": { "type": "number", "description": "Offline voice only: speaking rate, 0.5 to 2.0, default 1.0." },
+                    "style": { "type": "string", "description": "Gemini only: how to say it, e.g. 'deep, slow, dignified bass voice'. Not spoken. The offline voice ignores it." }
                 },
                 "required": ["text"]
             }
@@ -48,7 +50,7 @@ fn core_tools() -> Value {
         },
         {
             "name": "speechcraft_voices",
-            "description": "The 30 Gemini voices with gender and character, and where the key would come from (never the key).",
+            "description": "The 30 Gemini voices with gender and character, the installed offline voices (local_voices), the default engine, and where the Gemini key would come from (never the key).",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -85,7 +87,7 @@ fn core_tools() -> Value {
         },
         {
             "name": "speechcraft_route_intent",
-            "description": "Send a command transcript to the fleet voice bus (fleet-agent, POST /api/voice/intent on 127.0.0.1:10996) and return its real answer. Fails with handled_by 'unreachable' when the bus is down; nothing is simulated. 'set timer 10 minutes' is kept as a local timer instead.",
+            "description": "Send a command transcript to the fleet voice bus (fleet-agent, POST /api/voice/intent on 127.0.0.1:10996) and return its real answer. Fails with handled_by 'unreachable' when the bus is down; nothing is simulated. 'set timer 10 minutes' sets a local timer instead: it rings on this computer's speakers when due, as long as this MCP server is still running then (timer_seconds in the result).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -146,20 +148,6 @@ fn core_tools() -> Value {
                     "voice_id": { "type": "string", "description": "'high' or anything else" }
                 },
                 "required": ["text"]
-            }
-        },
-        {
-            "name": "speechcraft_configure_wake",
-            "description": "LEGACY: sets the keyword, sensitivity and greeting of the old energy-template wake detector, which cannot recognise spoken words. The working wake word is `speechcraft-mcp listen --wake \"hey jarvis\"` (sherpa-onnx) or the desktop app's Local Listener.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "keyword": { "type": "string" },
-                    "sensitivity": { "type": "number", "description": "0.0 to 1.0" },
-                    "vad_threshold": { "type": "number", "description": "0.01 to 0.99" },
-                    "wake_greeting": { "type": "string" },
-                    "sleep_keyword": { "type": "string" }
-                }
             }
         },
         {
@@ -270,6 +258,6 @@ mod tests {
         assert!(desc("speechcraft_synthesize").starts_with("TEST TONE"));
         assert!(desc("speechcraft_export_wav").starts_with("TEST TONE"));
         assert!(desc("speechcraft_verify_voiceprint").starts_with("EXPERIMENTAL"));
-        assert!(desc("speechcraft_configure_wake").starts_with("LEGACY"));
+        assert!(!names(&tools).contains("speechcraft_configure_wake"));
     }
 }

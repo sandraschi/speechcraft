@@ -31,6 +31,10 @@ small and spends effort on the service half.
 
 ## Tier 1: small, closes open audit items (hours each)
 
+State on 2026-12-24 (later the same day): all seven items are built. Output device: by unit
+test and build, not by ear with two outputs. Level ribbon: replaced by a plain state label.
+Timers over MCP: the server rings. Not verified by a second reviewer.
+
 | Item | Why | Done when |
 |---|---|---|
 | Apply the chosen output device | The picker is a promise the app does not keep. | Playback (Gemini speech and tones) goes to the selected device; test with two outputs. |
@@ -42,6 +46,10 @@ small and spends effort on the service half.
 | True-peak measurement on export | -1 dBFS sample peak can still clip after resampling. | 4x oversampled peak per BS.1770 Annex 2, reported in the status line. |
 
 ## Tier 2: makes the service better (days each)
+
+State on 2026-12-24: offline text-to-speech is built (`engine: local`, Dashboard and timeline
+work without a key once a voice is installed) but has not been run with a real voice; see
+`docs/gaps.md`.
 
 | Item | Why | Done when |
 |---|---|---|

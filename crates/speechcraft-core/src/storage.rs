@@ -125,4 +125,38 @@ mod tests {
         let s: Option<SpeechCraftSettings> = serde_json::from_str(r#"{"locale_code":"ja"}"#).ok();
         assert_eq!(s.map(|s| s.locale_code).as_deref(), Some("ja"));
     }
+
+    #[test]
+    fn a_settings_file_from_before_the_provider_and_wake_fields_were_dropped_loads(
+    ) -> Result<(), String> {
+        // As written by 0.3.0: legacy wake fields, stt_provider and tts_provider included.
+        let old = r#"{
+            "input_device_name": "Microphone (C922)",
+            "output_device_name": "Speakers",
+            "keyword": "wakeywakey",
+            "sensitivity": 0.5,
+            "vad_threshold": 0.5,
+            "wake_greeting": "Hello.",
+            "sleep_keyword": "sleepsleep",
+            "listen_command_seconds": 6,
+            "router_url": "http://127.0.0.1:10996/api/voice/intent",
+            "speak_reply": false,
+            "stt_provider": "WhisperLocal",
+            "tts_provider": "KokoroLocal",
+            "locale_code": "de",
+            "dark_theme": false
+        }"#;
+        let s: SpeechCraftSettings =
+            serde_json::from_str(old).map_err(|e| format!("old settings no longer load: {e}"))?;
+        assert_eq!(s.output_device_name.as_deref(), Some("Speakers"));
+        assert_eq!(s.locale_code, "de");
+        assert!(!s.speak_reply && !s.dark_theme);
+        assert_eq!(s.speech_engine, crate::models::SpeechEngine::Gemini);
+        // Saved again, the dropped fields are gone.
+        let saved = serde_json::to_string(&s).unwrap_or_default();
+        for gone in ["keyword", "stt_provider", "tts_provider", "sensitivity"] {
+            assert!(!saved.contains(gone), "{gone} still written");
+        }
+        Ok(())
+    }
 }

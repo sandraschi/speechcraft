@@ -21,6 +21,19 @@ installer build.
   microphone is the Windows default instead of the first in the list.
 - Panels taller than the window scroll instead of being cut off.
 
+### Tier 1 and offline voice (2026-12-24, later)
+- Offline text-to-speech through sherpa-onnx (Piper or Kokoro voices): `engine: local` and `speed`
+  in `speechcraft_speak`, `--say --engine local`, a speech engine choice and voice installer in
+  Settings, and the Dashboard, Prosody and Timeline speak with it when no Gemini key is stored.
+  Not yet run with a real voice (none was downloaded).
+- The chosen speaker is used for all playback (speech, tones, timer rings, Gemini Live).
+- A timer set over MCP rings while the server runs.
+- Export measures the true peak (4x oversampled) and keeps it under -1 dBTP.
+- Removed: the legacy energy-template wake detector, the MCP tool `speechcraft_configure_wake`
+  (23 tools now) and the `SttProvider` / `TtsProvider` settings. Old settings files still load.
+- The Live tab's animated bar row, which measured nothing, is a plain state line.
+- `main.rs` of the app and of the MCP server are split into modules under 600 lines.
+
 ### Added
 - MCP tools `speechcraft_transcribe` and `speechcraft_models` (24 tools in total).
 - Dashboard: "Get started" checklist (microphone, Gemini key, local models) and a "Documents and

@@ -13,37 +13,12 @@ fn test_speechcraft_control_port_and_status() {
 }
 
 #[test]
-fn test_speechcraft_wake_word_and_routing() {
+fn test_speechcraft_devices_and_routing() {
     let store = DatabaseStore::open_in_memory().unwrap();
     let mut engine = SpeechCraftEngine::new();
 
-    // 1. Configure wake word
-    let cfg_res = engine.dispatch(
-        Command::ConfigureWakeWord {
-            keyword: Some("wakeywakey".to_string()),
-            vad_threshold: Some(0.6),
-            sensitivity: Some(0.5),
-            wake_greeting: Some("At your service, mistress.".to_string()),
-            sleep_keyword: Some("sleepsleep".to_string()),
-            listen_command_seconds: Some(5),
-        },
-        &store,
-    );
-    assert_eq!(cfg_res["wake_keyword"], "wakeywakey");
-    assert_eq!(cfg_res["sensitivity"], 0.5);
-    assert_eq!(cfg_res["greeting"], "At your service, mistress.");
-
-    // 1b. Test Audio Devices and Acoustic Status
     let dev_res = engine.dispatch(Command::ListAudioDevices, &store);
     assert_eq!(dev_res["success"], true);
-
-    let status_res = engine.dispatch(Command::GetAcousticStatus, &store);
-    assert_eq!(status_res["success"], true);
-    assert_eq!(status_res["keyword"], "wakeywakey");
-
-    // 2. Trigger Wake
-    let wake_res = engine.dispatch(Command::TriggerWake, &store);
-    assert_eq!(wake_res["event"], "wake");
 
     // 3. Route speech intent through voice bus
     // No bus is assumed in a unit test run: an unreachable one must be reported,
@@ -66,10 +41,8 @@ fn test_speechcraft_wake_word_and_routing() {
     );
     assert_eq!(timer_res["success"], true);
     assert_eq!(timer_res["handled_by"], "local-timer");
-
-    // 4. Trigger Sleep
-    let sleep_res = engine.dispatch(Command::TriggerSleep, &store);
-    assert_eq!(sleep_res["event"], "sleep");
+    assert_eq!(timer_res["timer_seconds"], 180);
+    assert!(route_res["timer_seconds"].is_null());
 }
 
 #[test]

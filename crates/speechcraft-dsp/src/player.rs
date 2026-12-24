@@ -1,8 +1,8 @@
-//! Blocking playback of mono PCM at any sample rate on the default output device, with a stop
+//! Blocking playback of mono PCM at any sample rate on the chosen output device (see `output`), with a stop
 //! flag that ends it early. Used for real speech (Gemini TTS) rather than the test synth.
 
 use crate::SynthError;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::{DeviceTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -46,10 +46,8 @@ pub fn play_blocking(
     stop: &AtomicBool,
 ) -> Result<PlayReport, SynthError> {
     let total = samples.len() as f32 / source_rate.max(1) as f32;
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or_else(|| SynthError::DeviceUnavailable("no default output device".into()))?;
+    let (device, _fell_back) = crate::output::output_device()
+        .ok_or_else(|| SynthError::DeviceUnavailable("no output device".into()))?;
     let default_config = device
         .default_output_config()
         .map_err(|e| SynthError::ConfigError(e.to_string()))?;
@@ -102,9 +100,43 @@ pub fn play_blocking(
     })
 }
 
+/// Three short beeps, the sound of a timer that is due. Mono, 24 kHz.
+#[must_use]
+pub fn ring_samples() -> Vec<f32> {
+    const RATE: u32 = 24_000;
+    let beep = (RATE as f32 * 0.18) as usize;
+    let gap = (RATE as f32 * 0.12) as usize;
+    let mut out = Vec::with_capacity(3 * (beep + gap));
+    for _ in 0..3 {
+        for i in 0..beep {
+            // A short fade at both ends so the beep does not click.
+            let edge = (i.min(beep - 1 - i) as f32 / (RATE as f32 * 0.01)).min(1.0);
+            let t = i as f32 / RATE as f32;
+            out.push(0.3 * edge * (2.0 * std::f32::consts::PI * 880.0 * t).sin());
+        }
+        out.extend(std::iter::repeat_n(0.0, gap));
+    }
+    out
+}
+
+/// Plays [`ring_samples`] on the chosen output device and returns when it has been heard.
+pub fn ring() -> Result<PlayReport, SynthError> {
+    play_blocking(&ring_samples(), 24_000, &AtomicBool::new(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ring_is_three_beeps_that_start_and_end_silent() {
+        let r = ring_samples();
+        assert_eq!(r.len(), 3 * (4320 + 2880));
+        assert!(r[0].abs() < 1e-6 && r[4319].abs() < 0.01);
+        assert!(r[4320..7200].iter().all(|s| *s == 0.0));
+        let peak = r.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak > 0.25 && peak <= 0.3);
+    }
 
     #[test]
     fn resampling_keeps_duration_and_interpolates() {

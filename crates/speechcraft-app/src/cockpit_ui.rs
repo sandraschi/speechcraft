@@ -75,7 +75,7 @@ impl SpeechCraftApp {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         self.engine.voice_bus.config.router_url = self.router_url.trim().to_string();
-        let intent = self.engine.wake_coordinator.extract_intent(&utterance, now);
+        let intent = speechcraft_core::voice_bus::extract_intent(&utterance, now);
         let is_timer = intent.action_command.starts_with("set timer")
             || intent.action_command.starts_with("timer");
         if is_timer {
@@ -88,7 +88,7 @@ impl SpeechCraftApp {
             return;
         }
         let config = self.engine.voice_bus.config.clone();
-        let speak = self.speak_reply && speechcraft_core::speak::key_source() != "missing";
+        let speak = self.speak_reply && self.can_speak();
         let (tx, rx) = std::sync::mpsc::channel();
         self.bus_rx = Some(rx);
         self.bus_pending = Some(utterance.clone());
@@ -107,6 +107,7 @@ impl SpeechCraftApp {
                         voice: None,
                         style: None,
                         model: None,
+                        ..Default::default()
                     };
                     let _ = speechcraft_core::speak::speaker().say(&req);
                 }
@@ -152,7 +153,6 @@ impl SpeechCraftApp {
         self.mic_ring = None;
         self.is_capturing_mic = false;
         self.live_rms = 0.0;
-        self.live_confidence = 0.0;
         self.live_wave.clear();
         self.live_spectrum.iter_mut().for_each(|v| *v = 0.0);
         self.audio_source_note = "Microphone off".to_string();
@@ -420,8 +420,6 @@ impl SpeechCraftApp {
                         .changed()
                     {
                         self.vad_engine = VadEngine::new(0.015, self.vad_threshold_slider);
-                        self.engine.wake_coordinator.config.vad_threshold =
-                            self.vad_threshold_slider.clamp(0.01, 0.99);
                     }
                     ui.label(
                         egui::RichText::new(
@@ -442,24 +440,8 @@ impl SpeechCraftApp {
             .show(ui, |ui| {
                 ui.heading(egui::RichText::new("Speakers").color(cyan));
                 ui.horizontal(|ui| {
-                    ui.label("Output devices:");
-                    let cur_out = self
-                        .output_devices
-                        .get(self.selected_output_idx)
-                        .map(|d| d.name.as_str())
-                        .unwrap_or("None reported");
-                    egui::ComboBox::from_id_salt("speaker_device_selector")
-                        .selected_text(cur_out)
-                        .show_ui(ui, |ui| {
-                            for (idx, dev) in self.output_devices.iter().enumerate() {
-                                let label = if dev.is_default {
-                                    format!("{} (Default)", dev.name)
-                                } else {
-                                    dev.name.clone()
-                                };
-                                ui.selectable_value(&mut self.selected_output_idx, idx, label);
-                            }
-                        });
+                    ui.label("Play on:");
+                    self.output_picker(ui, "speaker_device_selector");
                     if ui.small_button("Refresh").clicked() {
                         self.output_devices = self.engine.synth.list_output_devices();
                         self.status_msg =
@@ -467,7 +449,7 @@ impl SpeechCraftApp {
                     }
                     if ui
                         .button("Play test tone")
-                        .on_hover_text("A one-second tone on the Windows default output")
+                        .on_hover_text("A one-second tone on the speaker picked here")
                         .clicked()
                     {
                         let clip = self
@@ -475,15 +457,19 @@ impl SpeechCraftApp {
                             .synth
                             .synthesize("speaker test", "high", 0.0, 1.0, 0.6, 0.0, 0.5, -16.0);
                         self.status_msg = match self.engine.synth.play_samples(&clip.pcm_samples) {
-                            Ok(()) => "Test tone playing on the default output.".to_string(),
+                            Ok(()) => format!(
+                                "Test tone playing on {}.",
+                                speechcraft_dsp::active_output_name()
+                                    .unwrap_or_else(|| "the default output".to_string())
+                            ),
                             Err(e) => format!("No sound: {e}. Check Windows Sound settings."),
                         };
                     }
                 });
                 ui.label(
                     egui::RichText::new(
-                        "Sound always plays on the Windows default output. The device picked here is \
-                         saved with the settings but not used for playback yet.",
+                        "Speech, test tones, timer rings and Gemini Live all play on this speaker. \
+                         A Live session that is already running keeps its speaker until it is restarted.",
                     )
                     .size(11.0)
                     .color(dim),

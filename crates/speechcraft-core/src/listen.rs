@@ -364,6 +364,7 @@ pub fn run_with_callback(
             voice: None,
             style: None,
             model: None,
+            ..Default::default()
         };
         if let Err(e) = speaker().say(&req) {
             on_event(&json!({"event": "speak_failed", "text": text, "error": e}));

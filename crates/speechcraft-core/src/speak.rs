@@ -6,10 +6,12 @@
 //! text itself is read verbatim. Keys: Windows Credential Manager (`speechcraft-mcp
 //! --set-gemini-key`), else `GOOGLE_API_KEY`, else `GEMINI_API_KEY`. A key is never logged.
 
+use crate::models::SpeechEngine;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
 use speechcraft_dsp::player::{play_blocking, PlayReport};
+pub use speechcraft_local::tts::{DEFAULT_VOICE_DE, DEFAULT_VOICE_EN};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -85,6 +87,13 @@ pub struct SpeakRequest {
     pub style: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// `gemini` or `local`. Left out: the default engine (see [`set_default_engine`]),
+    /// or the offline voice when no Gemini key is stored and a voice is installed.
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// Speaking rate for the offline voice, 0.5 to 2.0. Gemini takes its pace from `style`.
+    #[serde(default)]
+    pub speed: Option<f32>,
 }
 
 /// Synthesised speech: mono samples plus the WAV Google sent.
@@ -95,6 +104,8 @@ pub struct Speech {
     pub wav: Vec<u8>,
     pub voice: String,
     pub model: String,
+    /// `gemini` or `local`.
+    pub provider: &'static str,
 }
 
 impl Speech {
@@ -271,11 +282,137 @@ fn pcm16_to_mono(data: &[u8], channels: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Ask Gemini for speech. Errors carry Google's own message, never the key.
+static DEFAULT_ENGINE: Mutex<SpeechEngine> = Mutex::new(SpeechEngine::Gemini);
+
+/// Sets the engine used when a request names none (from the saved settings).
+pub fn set_default_engine(engine: SpeechEngine) {
+    *DEFAULT_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = engine;
+}
+
+static DEFAULT_LOCAL_VOICE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Sets the offline voice used when a request names none (from the saved settings).
+pub fn set_default_local_voice(id: Option<String>) {
+    *DEFAULT_LOCAL_VOICE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = id.filter(|v| !v.trim().is_empty());
+}
+
+#[must_use]
+pub fn default_local_voice() -> Option<String> {
+    DEFAULT_LOCAL_VOICE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+#[must_use]
+pub fn default_engine() -> SpeechEngine {
+    *DEFAULT_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Reads the saved settings and applies the two that concern speech: the output device
+/// and the default engine. For programs that do not build a `SpeechCraftEngine`.
+pub fn apply_saved_settings() {
+    if let Some(s) = crate::storage::load_settings() {
+        speechcraft_dsp::set_preferred_output(s.output_device_name.clone());
+        set_default_engine(s.speech_engine);
+        set_default_local_voice(s.local_voice);
+    }
+}
+
+/// The offline voices installed on this computer.
+#[must_use]
+pub fn local_voices() -> Vec<speechcraft_local::tts::LocalVoice> {
+    speechcraft_local::tts::voices(&speechcraft_local::models::model_root())
+}
+
+/// Whether anything can speak right now: a Gemini key, or an installed offline voice.
+#[must_use]
+pub fn can_speak() -> bool {
+    key_source() != "missing" || !local_voices().is_empty()
+}
+
+/// The engine a request will use. Pure, so the rule can be tested: a named engine wins;
+/// else the default; a default of Gemini without a key falls to the offline voice when
+/// one is installed.
+pub fn choose_engine(
+    named: Option<&str>,
+    default: SpeechEngine,
+    has_key: bool,
+    has_local_voice: bool,
+) -> Result<SpeechEngine, String> {
+    if let Some(name) = named.map(str::trim).filter(|n| !n.is_empty()) {
+        return SpeechEngine::parse(name)
+            .ok_or_else(|| format!("unknown engine '{name}' (use gemini or local)"));
+    }
+    if default == SpeechEngine::Gemini && !has_key && has_local_voice {
+        return Ok(SpeechEngine::Local);
+    }
+    Ok(default)
+}
+
+/// The engine `req` will use on this computer now.
+pub fn engine_for(req: &SpeakRequest) -> Result<SpeechEngine, String> {
+    choose_engine(
+        req.engine.as_deref(),
+        default_engine(),
+        key_source() != "missing",
+        !local_voices().is_empty(),
+    )
+}
+
+/// Speech from the offline voice. `req.voice` names an installed voice (id or a part of
+/// it); a Gemini voice name, which no offline voice matches, means "the default voice".
+fn synthesize_local(req: &SpeakRequest, text: &str) -> Result<Speech, String> {
+    let installed = local_voices();
+    if installed.is_empty() {
+        return Err(err(
+            "no offline voice is installed (run scripts\\fetch-models.ps1 -Only voice-en, or install one in the app under Settings)",
+        ));
+    }
+    let saved = default_local_voice();
+    let wish = req.voice.as_deref().filter(|v| voice(v).is_none());
+    let chosen = wish
+        .and_then(|w| speechcraft_local::tts::pick(&installed, Some(w)))
+        .or_else(|| speechcraft_local::tts::pick(&installed, saved.as_deref()))
+        .or_else(|| speechcraft_local::tts::pick(&installed, None))
+        .ok_or_else(|| err("no offline voice is installed"))?;
+    let made = speechcraft_local::tts::synthesize(chosen, text, req.speed.unwrap_or(1.0), 0)
+        .map_err(|e| e.to_string())?;
+    if made.samples.is_empty() {
+        return Err(err("the offline voice returned no audio"));
+    }
+    Ok(Speech {
+        wav: speechcraft_dsp::AcousticSynthesizer::export_wav_bytes(
+            &made.samples,
+            made.sample_rate,
+        ),
+        samples: made.samples,
+        sample_rate: made.sample_rate,
+        voice: made.voice,
+        model: match chosen.kind {
+            speechcraft_local::tts::VoiceKind::Piper => "piper",
+            speechcraft_local::tts::VoiceKind::Kokoro => "kokoro",
+        }
+        .to_owned(),
+        provider: "local",
+    })
+}
+
+/// Text to speech with the engine [`engine_for`] names: Gemini (errors carry Google's own
+/// message, never the key) or the offline voice.
 pub fn synthesize(req: &SpeakRequest) -> Result<Speech, String> {
     let text = req.text.trim();
     if text.is_empty() {
         return Err(err("nothing to say"));
+    }
+    if engine_for(req)? == SpeechEngine::Local {
+        return synthesize_local(req, text);
     }
     let voice_name = req
         .voice
@@ -332,6 +469,7 @@ pub fn synthesize(req: &SpeakRequest) -> Result<Speech, String> {
         wav,
         voice: voice_name,
         model,
+        provider: "gemini",
     })
 }
 
@@ -369,7 +507,7 @@ impl Speaker {
         let report = self.play(&speech)?;
         Ok(json!({
             "success": true,
-            "provider": "gemini",
+            "provider": speech.provider,
             "model": speech.model,
             "voice": speech.voice,
             "gender": voice(&speech.voice).map(|v| v.gender),
@@ -382,7 +520,15 @@ impl Speaker {
 }
 
 pub fn voices_json() -> Value {
-    json!({ "model": DEFAULT_MODEL, "key": key_source(), "voices": VOICES })
+    json!({
+        "model": DEFAULT_MODEL,
+        "key": key_source(),
+        "voices": VOICES,
+        "default_engine": default_engine().as_str(),
+        "default_local_voice": default_local_voice(),
+        "local_voices": local_voices(),
+        "local_note": "Offline voices need no key. Pass engine: local and, to choose one, its id as voice."
+    })
 }
 
 #[cfg(test)]
@@ -407,6 +553,23 @@ mod tests {
             .to_string()
             .find("speech_metadata")
             .is_none());
+    }
+
+    #[test]
+    fn the_engine_is_the_named_one_else_the_default_else_whatever_can_speak() {
+        use SpeechEngine::{Gemini, Local};
+        assert_eq!(choose_engine(Some("local"), Gemini, true, false), Ok(Local));
+        assert_eq!(
+            choose_engine(Some(" GEMINI "), Local, false, true),
+            Ok(Gemini)
+        );
+        assert!(choose_engine(Some("espeak"), Gemini, true, true).is_err());
+        assert_eq!(choose_engine(None, Gemini, true, true), Ok(Gemini));
+        // No key but a voice on disk: speak offline instead of failing.
+        assert_eq!(choose_engine(None, Gemini, false, true), Ok(Local));
+        // Neither: stay with Gemini, whose error tells the user to add a key.
+        assert_eq!(choose_engine(None, Gemini, false, false), Ok(Gemini));
+        assert_eq!(choose_engine(Some(""), Local, true, false), Ok(Local));
     }
 
     #[test]
