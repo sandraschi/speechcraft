@@ -7,7 +7,7 @@
 //! transcript.
 
 use craft_biz_ui::skins::SkinPalette;
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use speechcraft_core::live::audio::CpalAudio;
 use speechcraft_core::live::mic;
 use speechcraft_core::live::proto::{AudioMode, LiveProvider, ThinkingLevel, TranslationConfig};
@@ -58,6 +58,10 @@ pub struct TranscriptLine {
 }
 
 pub struct GeminiLivePanel {
+    /// Gemini Live or Fish Realtime.
+    pub provider: LiveProvider,
+    /// Optional Fish voice id (32 hex characters); empty uses Fish's default voice.
+    pub fish_voice_id: String,
     pub model_idx: usize,
     pub voice_idx: usize,
     pub thinking_idx: usize,
@@ -95,6 +99,8 @@ impl Default for GeminiLivePanel {
             .position(|v| v.name == DEFAULT_VOICE)
             .unwrap_or(0);
         Self {
+            provider: LiveProvider::Gemini,
+            fish_voice_id: String::new(),
             model_idx: 0,
             voice_idx,
             thinking_idx: 0,
@@ -234,17 +240,40 @@ impl GeminiLivePanel {
             None
         };
         let wanted_mic = self.selected_mic.clone();
+        // Fish has one model, no thinking levels and no translation; its voice is an id.
+        let fish = self.provider == LiveProvider::Fish;
+        let fish_voice = self.fish_voice_id.trim().to_string();
+        let (voice, model, thinking_level, translation) = if fish {
+            (
+                (!fish_voice.is_empty()).then_some(fish_voice),
+                None,
+                None,
+                None,
+            )
+        } else {
+            (
+                Some(voice_name),
+                Some(model_id.clone()),
+                thinking_level,
+                translation,
+            )
+        };
+        let model_id = if fish {
+            LiveProvider::Fish.label().to_string()
+        } else {
+            model_id
+        };
 
         let req = LiveStart {
             app: "speechcraft-studio".to_string(),
             system_instruction: self.system_instruction.clone(),
-            voice: Some(voice_name),
-            model: Some(model_id.clone()),
+            voice,
+            model,
             tools: Vec::new(),
             tool_port: 0,
             allowed_tools: Vec::new(),
             audio_mode: self.audio_mode,
-            provider: LiveProvider::Gemini,
+            provider: self.provider,
             input_device: wanted_mic.clone(),
             thinking_level,
             translation,
@@ -340,7 +369,7 @@ impl GeminiLivePanel {
             } else if connecting {
                 gold
             } else {
-                Color32::GRAY
+                palette.text_secondary
             };
             ui.strong(
                 egui::RichText::new(format!("STATE: {}", self.live_state.to_uppercase()))
@@ -359,11 +388,17 @@ impl GeminiLivePanel {
                 ui.label(egui::RichText::new(format!("{seconds}s")).monospace());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let ks = self.key_source;
-                let key_label = if ks == "missing" {
-                    "Key: MISSING (run speechcraft-mcp --set-gemini-key)".to_string()
+                let fish = self.provider == LiveProvider::Fish;
+                let ks = if fish {
+                    speechcraft_core::speak::fish_key_source()
                 } else {
-                    format!("Key: {ks}")
+                    self.key_source
+                };
+                let who = if fish { "Fish Audio" } else { "Gemini" };
+                let key_label = if ks == "missing" {
+                    format!("No {who} key - add one in Settings")
+                } else {
+                    format!("{who} key: {ks}")
                 };
                 let key_col = if ks == "missing" {
                     palette.accent_warn
@@ -428,6 +463,31 @@ impl GeminiLivePanel {
                         .num_columns(4)
                         .spacing([14.0, 8.0])
                         .show(ui, |ui| {
+                            ui.label("Provider:");
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.provider,
+                                    LiveProvider::Gemini,
+                                    LiveProvider::Gemini.label(),
+                                );
+                                ui.selectable_value(
+                                    &mut self.provider,
+                                    LiveProvider::Fish,
+                                    LiveProvider::Fish.label(),
+                                )
+                                .on_hover_text(
+                                    "Fish Audio Realtime1-Mini. Voice only: no screenshots, translation or thinking levels.",
+                                );
+                            });
+                            ui.label("Fish voice id:");
+                            ui.add_enabled(
+                                self.provider == LiveProvider::Fish,
+                                egui::TextEdit::singleline(&mut self.fish_voice_id)
+                                    .desired_width(230.0)
+                                    .hint_text("optional, 32 hex characters"),
+                            );
+                            ui.end_row();
+
                             ui.label("Model:");
                             let model_label = MODELS
                                 .get(self.model_idx)

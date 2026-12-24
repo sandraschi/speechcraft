@@ -19,6 +19,8 @@ pub struct DashboardPanel {
     pub speak_status: Option<String>,
     pub gemini_key_input: String,
     pub gemini_key_msg: Option<String>,
+    /// Keeps the setup checklist open after everything is done.
+    pub show_setup: bool,
     speak_rx: Option<Receiver<Result<String, String>>>,
 }
 
@@ -29,12 +31,13 @@ impl Default for DashboardPanel {
             .position(|v| v.name == DEFAULT_VOICE)
             .unwrap_or(0);
         Self {
-            quick_text: "Welcome to SpeechCraft. Your sovereign voice studio is ready.".to_string(),
+            quick_text: "Welcome to SpeechCraft. This is what I sound like.".to_string(),
             voice_idx,
             style_text: "warm, clear, calm".to_string(),
             speak_status: None,
             gemini_key_input: String::new(),
             gemini_key_msg: None,
+            show_setup: false,
             speak_rx: None,
         }
     }
@@ -42,8 +45,14 @@ impl Default for DashboardPanel {
 
 pub enum DashboardAction {
     Navigate(StudioScreen),
-    InstallLocalModels { include_sense_voice: bool },
+    InstallLocalModels {
+        include_sense_voice: bool,
+    },
     RefreshGeminiKey,
+    /// Check whether the fleet voice bus answers.
+    ProbeRouter,
+    /// Open one document of the stack (by repository path) on the Help page.
+    OpenDoc(&'static str),
 }
 
 pub struct DashboardSnapshot<'a> {
@@ -56,6 +65,8 @@ pub struct DashboardSnapshot<'a> {
     pub llm_provider: &'a str,
     pub llm_model: &'a str,
     pub timeline_count: usize,
+    /// None until the voice bus has been probed in this session.
+    pub router_reachable: Option<bool>,
 }
 
 impl DashboardPanel {
@@ -121,11 +132,13 @@ impl DashboardPanel {
                 ui.horizontal(|ui| {
                     ui.heading(RichText::new("SpeechCraft Studio").color(palette.accent_a));
                     ui.label(
-                        RichText::new("Voice, Gemini 4 Live, Local STT & Mastering")
+                        RichText::new("Speak text, talk live with Gemini, listen offline, export narration")
                             .color(palette.text_secondary),
                     );
                 });
                 ui.add_space(8.0);
+
+                let _ = self.render_checklist(ui, palette, snap, &mut action);
 
                 // First-Run Onboarding Banner: 1-click install of wake-word + local STT (no terminal!)
                 let core_models_missing = !(snap.local_models.wake
@@ -146,7 +159,7 @@ impl DashboardPanel {
                                 ui.spinner();
                                 ui.strong(
                                     RichText::new(
-                                        "Installing offline wake-word & speech models in background...",
+                                        "Downloading the local speech models...",
                                     )
                                     .color(palette.accent_a),
                                 );
@@ -157,21 +170,21 @@ impl DashboardPanel {
                                 }
                             } else {
                                 ui.strong(
-                                    RichText::new("First-Run Setup: Offline Wake Word & Local STT")
+                                    RichText::new("Install the local speech models")
                                         .color(palette.accent_b),
                                 );
                                 ui.label(
                                     RichText::new(
-                                        "Install Silero VAD, KWS wake-word, and Parakeet/SenseVoice directly from here (no terminal needed):",
+                                        "Wake word, voice detection and offline transcription. Downloaded once, then used without a network:",
                                     )
                                     .color(palette.text_secondary),
                                 );
-                                if ui.button("Install DE/EN Pack (~680 MB)").clicked() {
+                                if ui.button("German, English and European languages (about 680 MB)").clicked() {
                                     action = Some(DashboardAction::InstallLocalModels {
                                         include_sense_voice: false,
                                     });
                                 }
-                                if ui.button("Install All Languages (~900 MB)").clicked() {
+                                if ui.button("Also Japanese, Chinese, Korean (about 900 MB)").clicked() {
                                     action = Some(DashboardAction::InstallLocalModels {
                                         include_sense_voice: true,
                                     });
@@ -283,7 +296,7 @@ impl DashboardPanel {
                         sub: if model_ready_count >= 3 {
                             "sherpa-onnx ready".to_string()
                         } else {
-                            "Run fetch-models.ps1".to_string()
+                            "Not installed yet".to_string()
                         },
                         accent: if model_ready_count >= 3 {
                             palette.accent_ok
@@ -409,7 +422,7 @@ impl DashboardPanel {
                             );
                             ui.label(
                                 RichText::new(
-                                    "Real-time voice and screen conversation with Gemini 4 Live or 70-language Live Translate. Includes thinking levels, silent context injection, and 1-click screen snapshots.",
+                                    "Speak with Gemini 4 Live and hear it answer, or use it as a live interpreter between languages. It can also look at a screenshot you send.",
                                 )
                                 .color(palette.text_secondary),
                             );
@@ -421,13 +434,13 @@ impl DashboardPanel {
                         ui.add_space(8.0);
                         skin_card(ui, palette, |ui| {
                             ui.strong(
-                                RichText::new("Voiceover & Mastering Studio")
+                                RichText::new("Narration and export")
                                     .color(palette.accent_b)
                                     .size(16.0),
                             );
                             ui.label(
                                 RichText::new(format!(
-                                    "Sculpt vocal prosody with presets, edit spoken timelines ({} paragraph(s)), and export -16.0 LUFS broadcast WAVs.",
+                                    "Write narration paragraph by paragraph ({} so far), shape the delivery, and export one WAV at -16 LUFS.",
                                     snap.timeline_count
                                 ))
                                 .color(palette.text_secondary),
@@ -457,7 +470,7 @@ impl DashboardPanel {
                             );
                             ui.label(
                                 RichText::new(
-                                    "100% offline sherpa-onnx wake word, Silero VAD, and Parakeet/SenseVoice speech-to-text routing commands straight to the fleet voice bus.",
+                                    "Say \"hey jarvis\" and a command. The wake word and the transcription run on this computer; the command goes to the fleet voice bus.",
                                 )
                                 .color(palette.text_secondary),
                             );
@@ -470,13 +483,13 @@ impl DashboardPanel {
                         ui.add_space(8.0);
                         skin_card(ui, palette, |ui| {
                             ui.strong(
-                                RichText::new("Audio Cockpit, Skins & AI")
+                                RichText::new("Devices, look and assistant")
                                     .color(palette.accent_a)
                                     .size(16.0),
                             );
                             ui.label(
                                 RichText::new(
-                                    "Live spectrum/oscilloscope meters, 11 Craft skins (Baroque Velvet & Gold), shared LLM & Ollama VRAM settings, and the full Help Center.",
+                                    "Check the microphone and speakers, pick one of 11 skins, choose the LLM behind the chat dock, and read the help.",
                                 )
                                 .color(palette.text_secondary),
                             );
@@ -500,8 +513,180 @@ impl DashboardPanel {
                         });
                     });
                 });
+
+                ui.add_space(10.0);
+
+                // 4. Documents: everything written about the app, one click away.
+                skin_card(ui, palette, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(
+                            RichText::new("Documents and help")
+                                .color(palette.accent_a)
+                                .size(16.0),
+                        );
+                        ui.label(
+                            RichText::new("compiled into the app, readable offline")
+                                .size(11.5)
+                                .color(palette.text_secondary),
+                        );
+                    });
+                    ui.add_space(4.0);
+                    let stack = crate::help_center::doc_stack();
+                    ui.columns(3, |cols| {
+                        for (col, group) in
+                            ["Start here", "Reference", "Project"].into_iter().enumerate()
+                        {
+                            let ui = &mut cols[col];
+                            ui.label(RichText::new(group).strong().color(palette.accent_b));
+                            for d in stack.iter().filter(|d| d.group == group) {
+                                if ui
+                                    .link(d.title)
+                                    .on_hover_text(format!("{}\n{}", d.blurb, d.path))
+                                    .clicked()
+                                {
+                                    action = Some(DashboardAction::OpenDoc(d.path));
+                                }
+                                ui.label(
+                                    RichText::new(d.blurb)
+                                        .size(11.0)
+                                        .color(palette.text_secondary),
+                                );
+                                ui.add_space(3.0);
+                            }
+                        }
+                    });
+                });
             });
 
         action
+    }
+
+    /// The setup checklist. Returns true when every required step is done.
+    fn render_checklist(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &SkinPalette,
+        snap: &DashboardSnapshot<'_>,
+        action: &mut Option<DashboardAction>,
+    ) -> bool {
+        let mic_ok = snap.mic_count > 0;
+        let key_ok = snap.gemini_key_source != "missing";
+        let models_ok =
+            snap.local_models.wake && snap.local_models.vad && snap.local_models.parakeet;
+        let done = [mic_ok, key_ok, models_ok]
+            .into_iter()
+            .filter(|b| *b)
+            .count();
+        let all = done == 3;
+        if all && !self.show_setup {
+            ui.horizontal(|ui| {
+                status_led(ui, palette.accent_ok);
+                ui.label(
+                    RichText::new(
+                        "Setup complete: microphone, Gemini key and local models are in place.",
+                    )
+                    .color(palette.text_secondary),
+                );
+                if ui.small_button("Show setup").clicked() {
+                    self.show_setup = true;
+                }
+            });
+            ui.add_space(6.0);
+            return true;
+        }
+        skin_card(ui, palette, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(
+                    RichText::new(format!("Get started - {done} of 3 done"))
+                        .color(palette.accent_a)
+                        .size(16.0),
+                );
+                if all && ui.small_button("Hide").clicked() {
+                    self.show_setup = false;
+                }
+            });
+            let step = |ui: &mut egui::Ui, ok: bool, title: &str, detail: String| {
+                ui.horizontal_wrapped(|ui| {
+                    status_led(
+                        ui,
+                        if ok {
+                            palette.accent_ok
+                        } else {
+                            palette.accent_warn
+                        },
+                    );
+                    ui.label(
+                        RichText::new(if ok { "Done" } else { "To do" })
+                            .strong()
+                            .color(if ok {
+                                palette.accent_ok
+                            } else {
+                                palette.accent_warn
+                            }),
+                    );
+                    ui.label(RichText::new(title).strong().color(palette.text_primary));
+                    ui.label(RichText::new(detail).color(palette.text_secondary));
+                });
+            };
+            step(
+                ui,
+                mic_ok,
+                "1. A microphone",
+                if mic_ok {
+                    format!("{} found, default: {}", snap.mic_count, snap.default_mic)
+                } else {
+                    "None found. Connect one, allow microphone access in Windows Settings > Privacy, then reopen the app.".to_string()
+                },
+            );
+            step(
+                ui,
+                key_ok,
+                "2. A Gemini API key",
+                if key_ok {
+                    format!("from {}", snap.gemini_key_source)
+                } else {
+                    "Needed to speak text and for Gemini Live. Free at aistudio.google.com/apikey; paste it below.".to_string()
+                },
+            );
+            step(
+                ui,
+                models_ok,
+                "3. Local speech models",
+                if models_ok {
+                    "wake word, voice detection and Parakeet are installed".to_string()
+                } else if snap.models_downloading {
+                    "downloading now...".to_string()
+                } else {
+                    "Needed for the wake word and offline transcription. One download, below."
+                        .to_string()
+                },
+            );
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Optional:")
+                        .strong()
+                        .color(palette.text_secondary),
+                );
+                let (txt, col) = match snap.router_reachable {
+                    Some(true) => ("fleet voice bus reachable", palette.accent_ok),
+                    Some(false) => (
+                        "fleet voice bus not reachable (voice commands will fail)",
+                        palette.accent_warn,
+                    ),
+                    None => ("fleet voice bus not checked", palette.text_secondary),
+                };
+                ui.label(RichText::new(txt).color(col));
+                if ui.small_button("Check").clicked() {
+                    *action = Some(DashboardAction::ProbeRouter);
+                }
+                ui.separator();
+                if ui.link("Read the first-steps guide").clicked() {
+                    *action = Some(DashboardAction::OpenDoc("docs/ONBOARDING.md"));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        all
     }
 }

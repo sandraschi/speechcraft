@@ -5,7 +5,7 @@
 //! to `fleet-agent` on port 10996.
 
 use craft_biz_ui::skins::SkinPalette;
-use eframe::egui::{self, Color32};
+use eframe::egui;
 use speechcraft_core::listen::{
     model_inventory, model_root, post_intent, run_with_callback, BusIntent, ListenConfig,
     ModelInventory, SttEngine, Transcriber, DEFAULT_ROUTER_URL,
@@ -131,6 +131,44 @@ impl LocalListenerPanel {
                     }
                 }
             });
+    }
+
+    /// True while the wake-word listener thread runs.
+    pub fn is_listening(&self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .running
+    }
+
+    fn models_ready(&self) -> bool {
+        self.inventory.wake
+            && self.inventory.vad
+            && match self.engine {
+                SttEngine::Parakeet => self.inventory.parakeet,
+                SttEngine::SenseVoice => self.inventory.sense_voice,
+                SttEngine::CohereTranscribe => self.inventory.cohere_transcribe,
+            }
+    }
+
+    /// Voice Bus > Start Listening: starts the listener with the panel's settings,
+    /// or says what is missing.
+    pub fn start_from_menu(&mut self, input_devices: &[InputDeviceInfo], status_msg: &mut String) {
+        if input_devices.is_empty() {
+            *status_msg = "No microphone found: connect one and try again.".to_string();
+        } else if !self.models_ready() {
+            *status_msg =
+                "The local speech models are not installed yet: use Install on this page."
+                    .to_string();
+        } else {
+            self.start_listener(status_msg);
+        }
+    }
+
+    /// Voice Bus > Stop Listening.
+    pub fn stop_from_menu(&mut self, status_msg: &mut String) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        *status_msg = "Stopping the local listener...".to_string();
     }
 
     fn start_listener(&mut self, status_msg: &mut String) {
@@ -307,10 +345,10 @@ impl LocalListenerPanel {
             ui.strong(egui::RichText::new(badge).color(if running {
                 ok_col
             } else {
-                Color32::GRAY
+                palette.text_secondary
             }));
         });
-        ui.label("In-process KWS wake word + Silero VAD + Parakeet/SenseVoice STT -> real fleet-agent /api/voice/intent.");
+        ui.label("Say the wake phrase, then a command. Everything is recognised on this computer; the command text goes to the fleet voice bus.");
         ui.add_space(6.0);
 
         // Model Inventory Card
@@ -442,17 +480,13 @@ impl LocalListenerPanel {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let models_ready = self.inventory.wake
-                        && self.inventory.vad
-                        && match self.engine {
-                            SttEngine::Parakeet => self.inventory.parakeet,
-                            SttEngine::SenseVoice => self.inventory.sense_voice,
-                            SttEngine::CohereTranscribe => self.inventory.cohere_transcribe,
-                        };
+                    let models_ready = self.models_ready();
                     if !running {
                         if ui
                             .add_enabled(models_ready, egui::Button::new("Start Local Listener"))
-                            .on_disabled_hover_text("Run scripts/fetch-models.ps1 first")
+                            .on_disabled_hover_text(
+                                "The models for this engine are missing: use Install above",
+                            )
                             .clicked()
                         {
                             self.start_listener(status_msg);
