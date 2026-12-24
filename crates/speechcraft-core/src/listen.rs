@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 pub use speechcraft_local::models::{
     inventory as model_inventory, model_root, Inventory as ModelInventory,
 };
+use speechcraft_local::stream::PartialTranscriber;
 use speechcraft_local::stt::Engine;
 pub use speechcraft_local::stt::{Engine as SttEngine, Transcriber, Transcript};
 use speechcraft_local::vad::Endpointer;
@@ -42,6 +43,9 @@ pub struct ListenConfig {
     pub greeting: String,
     pub speak_replies: bool,
     pub engine: Engine,
+    /// Language of the text shown while a command is spoken ("en" or "de"; empty for
+    /// none). Needs a streaming model; without it only the final text appears.
+    pub partial: String,
     /// Pause that ends a command.
     pub silence_s: f32,
     /// No speech this long after the wake phrase: give up.
@@ -66,6 +70,7 @@ impl Default for ListenConfig {
             greeting: "Yes?".into(),
             speak_replies: true,
             engine: Engine::Parakeet,
+            partial: "en".into(),
             silence_s: 0.8,
             command_timeout_s: 6.0,
             max_command_s: 15.0,
@@ -110,6 +115,8 @@ pub struct Listener {
     wake_label: String,
     since_wake_s: f32,
     command_started: bool,
+    /// Text while the command is spoken; `None` when off or its model is missing.
+    partial: Option<PartialTranscriber>,
     /// Enrolled voices a command is compared with; empty names nobody.
     pub voices: Vec<crate::models::VoiceprintProfile>,
 }
@@ -143,6 +150,8 @@ impl Listener {
             .map_err(|e| e.to_string())?;
         let stt =
             Transcriber::open(&cfg.models, cfg.engine, cfg.threads).map_err(|e| e.to_string())?;
+        // Partial text is an extra: a listener without the model still works.
+        let partial = PartialTranscriber::open(&cfg.models, &cfg.partial, cfg.threads).ok();
         Ok(Self {
             cfg,
             spotter,
@@ -153,7 +162,14 @@ impl Listener {
             since_wake_s: 0.0,
             command_started: false,
             voices: Vec::new(),
+            partial,
         })
+    }
+
+    /// The language partial text is shown in, or `None` when there is none.
+    #[must_use]
+    pub fn partial_language(&self) -> Option<&str> {
+        self.partial.as_ref().map(|_| self.cfg.partial.as_str())
     }
 
     #[must_use]
@@ -188,6 +204,9 @@ impl Listener {
         }
         if self.state == State::Capturing {
             self.since_wake_s += samples.len() as f32 / speechcraft_local::SAMPLE_RATE as f32;
+            if let Some(text) = self.partial.as_mut().and_then(|p| p.feed(samples)) {
+                out.push(Action::Event(json!({"event": "partial", "text": text})));
+            }
             let utterances = self.endpointer.feed(samples);
             if self.endpointer.speaking() {
                 self.command_started = true;
@@ -239,6 +258,9 @@ impl Listener {
                     self.since_wake_s = 0.0;
                     self.command_started = false;
                     self.endpointer.reset();
+                    if let Some(p) = self.partial.as_mut() {
+                        p.reset();
+                    }
                     out.push(Action::Event(json!({"event": "wake", "phrase": heard})));
                     if !self.cfg.greeting.trim().is_empty() {
                         out.push(Action::Speak(self.cfg.greeting.clone()));
@@ -365,6 +387,7 @@ pub fn run_with_callback(
         "event": "started",
         "mic": audio.input_device(),
         "engine": listener.config().engine.name(),
+        "partial": listener.partial_language(),
         "wake": listener.config().wake,
         "emergency": listener.config().emergency,
         "router": listener.config().router_url

@@ -135,3 +135,41 @@ fn emergency_phrase_needs_no_wake_phrase() {
         "actions {actions:?}"
     );
 }
+
+/// The command shows up as partial text before the final transcript, and starts fresh after
+/// the wake phrase.
+#[test]
+#[ignore = "needs local models and the English streaming model"]
+fn partial_text_comes_before_the_final_text() {
+    let mut l = Listener::open(cfg(&["early nightfall"], &[])).expect("listener");
+    assert_eq!(l.partial_language(), Some("en"));
+    let events: Vec<(String, String)> = run(&mut l, &clip("0.wav"))
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Event(v) => Some((
+                v["event"].as_str()?.to_string(),
+                v["text"].as_str()?.to_lowercase(),
+            )),
+            _ => None,
+        })
+        .collect();
+    println!("{events:#?}");
+    let first_partial = events.iter().position(|(e, _)| e == "partial");
+    let heard = events.iter().position(|(e, _)| e == "heard");
+    assert!(
+        first_partial.is_some() && first_partial < heard,
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|(e, t)| e != "partial" || !t.contains("nightfall")),
+        "the wake phrase leaked into the partial text: {events:?}"
+    );
+
+    let mut c = cfg(&["early nightfall"], &[]);
+    c.partial = String::new();
+    let mut off = Listener::open(c).expect("listener");
+    assert_eq!(off.partial_language(), None);
+    assert_eq!(routes(&run(&mut off, &clip("0.wav"))).len(), 1);
+}

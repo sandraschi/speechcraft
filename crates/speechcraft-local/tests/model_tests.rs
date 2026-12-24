@@ -295,6 +295,39 @@ fn speaker_scores_on_the_test_clips() {
     assert_eq!(false_rejects, 0, "the same voice was rejected");
 }
 
+/// Partial text must appear while the clip still runs, not only at its end, and must keep
+/// up with real time. Prints every partial with the time in the clip it appeared at.
+#[test]
+#[ignore = "needs the streaming models"]
+fn partial_text_appears_while_speaking() {
+    use speechcraft_local::stream::{PartialTranscriber, STREAM_DIRS};
+    for (lang, dir) in STREAM_DIRS {
+        let path = model_root().join(dir).join("test_wavs").join("0.wav");
+        let wave = Wave::read(&path.to_string_lossy()).expect("test clip");
+        let samples = at_16k(wave.sample_rate(), wave.samples());
+        let mut t = PartialTranscriber::open(&model_root(), lang, 2).expect("streaming model");
+        let started = std::time::Instant::now();
+        let mut during = Vec::new();
+        for (i, chunk) in samples.chunks(1600).enumerate() {
+            if let Some(text) = t.feed(chunk) {
+                println!("{lang} {:.1} s  {text}", (i + 1) as f32 * 0.1);
+                during.push(text);
+            }
+        }
+        let last = t.finish();
+        println!("{lang} end    {last:?}");
+        let audio = samples.len() as f32 / 16_000.0;
+        let ratio = started.elapsed().as_secs_f32() / audio;
+        println!("{lang} {audio:.1} s of audio took {ratio:.2} of real time");
+        // The model works in blocks of about 1.3 s, so a short clip gives one or two.
+        assert!(!during.is_empty(), "{lang}: no text before the end");
+        assert!(last.is_some(), "{lang}: the text did not grow to the end");
+        assert!(ratio < 0.8, "{lang}: too slow, {ratio:.2} of real time");
+        t.reset();
+        assert_eq!(t.feed(&[0.0; 16_000]), None, "text left over after a reset");
+    }
+}
+
 /// `samples` at 16 kHz, the rate of the microphone path.
 fn at_16k(rate: i32, samples: &[f32]) -> Vec<f32> {
     if rate == 16_000 {

@@ -256,6 +256,7 @@ pub fn report(deep: bool) -> Value {
             "sense_voice": inv.sense_voice,
             "cohere_transcribe": inv.cohere_transcribe,
             "speaker": inv.speaker,
+            "partial": inv.partial,
         },
         "audio": audio,
         "bus": {

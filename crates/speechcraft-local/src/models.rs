@@ -70,6 +70,8 @@ pub struct Inventory {
     pub voices: Vec<String>,
     /// The trained speaker model (see `speaker`).
     pub speaker: bool,
+    /// Languages with a streaming model for partial text (see `stream`).
+    pub partial: Vec<String>,
 }
 
 #[must_use]
@@ -89,6 +91,7 @@ pub fn inventory(root: &Path) -> Inventory {
         cohere_transcribe: cohere_present,
         voices: crate::tts::voices(root).into_iter().map(|v| v.id).collect(),
         speaker: root.join(crate::speaker::SPEAKER_MODEL).is_file(),
+        partial: crate::stream::installed(root),
     }
 }
 
