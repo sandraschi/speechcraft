@@ -67,7 +67,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 
 - **Cohere Transcribe 2 / 2 Nano local STT (RSN)**: Add `CohereLabs/cohere-transcribe-2.0-nano` (450M, Apache 2.0, 14 languages across EU + CJK + Arabic, auto language detection, 10 ms word timestamps, forced alignment, verbatim vs. clean dictation) to `speechcraft-local` once `sherpa-onnx` lands v2 support (tracking [k2-fsa/sherpa-onnx#4418](https://github.com/k2-fsa/sherpa-onnx/issues/4418)), unifying the current Parakeet + SenseVoice split.
 - Live webcam/window selector for Gemini 4 Live proactive video (currently captures primary display or local JPEG file).
-- Bundled `skills/speechcraft-workflow/SKILL.md` MCP resources (`skill://`) per `CRAFT_SKILLS_AND_CHAT_STANDARD`.
+- Done (checked 2026-12-24, the server answers `resources/list` and `resources/read`): Bundled `skills/speechcraft-workflow/SKILL.md` MCP resources (`skill://`) per `CRAFT_SKILLS_AND_CHAT_STANDARD`.
 - Persisting `show_buttonbar` / `show_left_sidebar` / `show_chat_dock` layout flags into `settings.json`.
 - Done 2026-12-24: the Cockpit's simulated `VoiceBusManager` dispatch card now sends real requests to the bus.
 - Offline text-to-speech, a trained speaker model for the Voiceprint Vault, choosing the playback device, MP3/FLAC export. The full list is in `docs/gaps.md`.

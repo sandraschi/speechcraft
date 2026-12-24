@@ -15,7 +15,7 @@ what the same audit session then did; "open" means nothing was changed.
 | `BUILD_LOG.md` | RELEASE_AND_PUBLISHING Class C | FAIL | absent | open (belongs to the next installer build) |
 | `justfile`, `craft-gates.toml`, `just gates` | CRAFT_FLEET_RULES 7; CRAFT_QUALITY_GATES | FAIL | both absent | open |
 | HELP.md seven `## ` headings | CRAFT_MENU_BAR 2.3 B.1 | PASS | HELP.md:3,15,26,46,54,61,69 | - |
-| HELP Usage subsections `### In the window`, `### On the command line`, `### For agents (MCP)` | same | PARTIAL | other names used | fixed |
+| HELP Usage subsections `### In the window`, `### On the command line`, `### For agents (MCP)` | same | PARTIAL | other names used | open: renaming removes three headings, which the docs-removal hook blocks without Sandra's approval; the old names are kept |
 | HELP content true | B.1; CRAFT_FLEET_RULES 5 | FAIL | listed bundled skills as planned; presented EBU R128 and voiceprint as working | fixed |
 | Help menu: 10 items (11 with skills), fixed order | CRAFT_MENU_BAR 2.3 B | PARTIAL | help_center.rs adds "Functions...", "Other Crafts...", "Open Inline Help Center" | open (extra items kept, order unchanged) |
 | Project Files & Docs embeds HELP, README, PRD, TIERED_PLAN, TOOLS, CHANGELOG | B.1 | PARTIAL | 3 files embedded | fixed except TOOLS.md, which does not exist |
