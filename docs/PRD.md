@@ -24,6 +24,13 @@ SpeechCraft is a local-first acoustic studio and voice-command bus coordinator w
 
 ---
 
+**State on 2026-12-24 (0.4.0):** the keyword templates and the 16-D voiceprint named in this
+document are replaced by trained models (sherpa-onnx wake word, WeSpeaker CAM++), and the
+Whisper / Kokoro sidecar by in-process sherpa-onnx (Parakeet, SenseVoice, Piper, Kokoro, Pocket
+TTS). The feature matrix in the README is the current state.
+
+---
+
 ## 2. Core Functional Requirements
 
 1. **Acoustic Signal Processing (`speechcraft-dsp`):**

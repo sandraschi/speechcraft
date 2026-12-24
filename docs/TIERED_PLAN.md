@@ -44,3 +44,4 @@ Tier 1: Core Engine ──> Tier 2: MCP / CLI ──> Tier 3: Desktop UI ──>
 - [x] Tofu Guard verification (`tofu_glyph_guard` unit test across all Tier 4 Craft UI modules).
 - [x] Headless `--smoke` parity validation (`speechcraft --smoke` and `speechcraft-mcp --smoke`).
 - [x] Standalone release binary packaging and NSIS installer (`v0.2.1` published with plain exes, NSIS setup, `.mcpb`, portable zip, `SHA256SUMS.txt`).
+- [x] 2026-12-24: `v0.4.0` with offline speech, voices from a recording, trained speaker identification, live text, health report and in-app model installs. The items above that name a keyword pattern detector and a 16-D voiceprint are replaced by trained models. Next steps: `docs/audit/IMPROVEMENT_PLAN_2026-12-24.md`.

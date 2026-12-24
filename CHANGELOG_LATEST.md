@@ -1,3 +1,59 @@
+# SpeechCraft v0.4.0 (2026-12-24)
+
+The first release after 0.2.1 (0.3.0 was never published). Most of it happens on your own computer,
+without a cloud service or a key.
+
+## New
+
+- **Offline speech.** An English voice (Piper) speaks when there is no Gemini key, or whenever you
+  choose it in Settings.
+- **An offline voice from a recording.** Give it a WAV file with 3 to 30 seconds of clear English
+  speech and it becomes a voice for speaking and for the timeline. SpeechCraft tells you how much
+  it sounds like the recording. For your own voice or one whose owner agreed.
+- **Who is speaking.** The Voiceprint Vault uses a trained speaker model, and the listener puts the
+  name of an enrolled voice on the commands it sends. This is not a lock: a recording matches too.
+- **Text while you speak**, in English or German, on the Local Listener screen.
+- **Health report**: `speechcraft-mcp --health` and `GET /api/v1/health` say what works and what is
+  missing. The footer shows whether the listener is alive.
+- Welcome screen, "Get started" checklist, and README, help and known gaps readable in the app.
+- All models can be installed from inside the app.
+- MCP server with 24 tools, among them `speechcraft_transcribe`, `speechcraft_models` and
+  `speechcraft_clone_voice`.
+
+## Fixed
+
+- The voice bus sends real requests. Before, replies were made up.
+- Loudness is measured per ITU-R BS.1770, and the timeline export is normalised to -16 LUFS with
+  the true peak under -1 dBTP. Before, it was RMS with a loudness label.
+- The spectrum is a real FFT and stays flat when the microphone is off. No seeded demo data.
+- Settings, timeline and voiceprints are saved.
+- The chosen speaker is used for all playback.
+
+## When you come from 0.2.1
+
+- Enroll the voices in the Voiceprint Vault again.
+- The MCP tool `speechcraft_configure_wake` is gone. The wake word belongs to the Local Listener.
+
+## Known limits
+
+- Offline and recorded voices speak English only. A recording of a French speaker gave a voice that
+  does not sound like them; German speakers are not tested.
+- Speaker names and live text were measured on recorded clips, not yet through a microphone or in
+  a noisy room.
+- Fish Audio Realtime has not been run against the real service.
+- The rest is in `docs/gaps.md`, also readable in the app.
+
+## Install
+
+Download the per-user `speechcraft-0.4.0-setup.exe` (no admin rights, adds a Start Menu entry and
+an uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The exes are
+unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway". The portable zip holds
+the same exes and is there for the craft launcher.
+
+---
+
+_Notes of 0.3.0, which was not published; its changes are part of 0.4.0:_
+
 # SpeechCraft v0.3.0
 
 Changes since v0.2.1:

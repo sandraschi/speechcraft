@@ -5,14 +5,16 @@
 ![MCP stdio](https://img.shields.io/badge/MCP-stdio-purple)
 ![ArtCraft harness](https://img.shields.io/badge/ArtCraft-harness-green)
 
-> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/speechcraft/releases/download/v0.2.1/speechcraft-manual-v0.2.1.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/speechcraft/releases/download/v0.2.1/speechcraft-manual-v0.2.1.pdf) ([source files](docs/booklet/)).
+> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/speechcraft/releases/download/v0.4.0/speechcraft-manual-v0.4.0.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/speechcraft/releases/download/v0.4.0/speechcraft-manual-v0.4.0.pdf) ([source files](docs/booklet/)).
 
-SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-07): spoken output with
-Gemini 3.8 Flash TTS (voice plus free-text delivery style), two-way live voice sessions with
+SpeechCraft is the fleet's Rust voice craft. What works today (2026-12-24, version 0.4.0): spoken
+output with Gemini 3.8 Flash TTS (voice plus free-text delivery style) or with an offline English
+voice, also one made from a recording, two-way live voice sessions with
 Gemini 4 Live (thinking level, live translate, tool relay to the calling app, video frames, text
 context) or Fish Audio Realtime1-Mini (`provider: "fish"`, OpenAI Realtime protocol, tool relay,
 also pointable at a self-hosted endpoint), and offline in-process wake word + Silero VAD + Parakeet TDT v3 / SenseVoice STT
-(`speechcraft-local`, static `sherpa-onnx` 2.0, zero Python), served to other craft apps by
+(`speechcraft-local`, static `sherpa-onnx` 2.0, zero Python) that shows the text while you speak
+and names enrolled speakers, served to other craft apps by
 `speechcraft-mcp --serve` on 127.0.0.1:14132 alongside the pure-Rust `egui` desktop studio
 (Dashboard, Gemini 4 Live, Local Listener, `craft-biz-ui` skins including Baroque Velvet & Gold,
 LLM & AI settings, right-sidebar Chat Dock, Command Palette, and Help Center). See
@@ -27,7 +29,14 @@ SpeechCraft delivers low-latency, zero-panic, pure-Rust voice capabilities to th
 
 ## Install
 
-Tell Claude, Cursor, Antigravity, or OpenCode: **Install speechcraft from github sandraschi.**
+**Download** ([latest release](https://github.com/sandraschi/speechcraft/releases/latest), Windows x64):
+`speechcraft-0.4.0-setup.exe` installs per user, without admin rights, with a Start Menu entry and
+an uninstaller. The plain `speechcraft.exe` (app) and `speechcraft-mcp.exe` (command line and MCP
+server) run without installing, and `speechcraft-v0.4.0.mcpb` is the Claude Desktop extension.
+`SHA256SUMS.txt` lists the checksums. The exes are unsigned: if Windows SmartScreen asks, choose
+"More info", then "Run anyway". The app installs its speech models itself.
+
+**With an agent or from source:** Tell Claude, Cursor, Antigravity, or OpenCode: **Install speechcraft from github sandraschi.**
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-craft.ps1
@@ -139,7 +148,7 @@ scaffolding described above; `speechcraft_speak` is real speech.
 
 - `speechcraft_status`: Get studio status, active wake word, sensitivity, and control port.
 - `speechcraft_list_audio_devices`: Enumerate physical input microphones and audio interfaces.
-- `speechcraft_configure_wake`: Configure keyword (`wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`), sensitivity, and greeting.
+- `speechcraft_configure_wake` (removed on 2026-12-24): Configure keyword (`wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`), sensitivity, and greeting.
 - `speechcraft_route_intent`: Route natural voice commands to fleet agent bus (`10996`).
 - `speechcraft_synthesize`: Synthesize vocal audio with prosody shaping and optional host speaker playback.
 - `speechcraft_export_wav`: Generate broadcast-mastered EBU R128 (-16 LUFS) WAV byte buffer.
@@ -203,9 +212,9 @@ Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, t
 
 ## Status - does today / next week / non-goals
 
-**Does today (2026-12-24):** everything marked Implemented in the feature matrix above. 5 crates
-(`speechcraft-core`, `-dsp`, `-local`, `-mcp`, `-app`). `cargo test --workspace`: 141 passed, 0
-failed, 13 ignored (the ignored ones need the local models, a key or an audio device). The app Live
+**Does today (2026-12-24, 0.4.0):** everything marked Implemented in the feature matrix above. 5 crates
+(`speechcraft-core`, `-dsp`, `-local`, `-mcp`, `-app`). `cargo test --workspace`: 158 passed, 0
+failed, 24 ignored (the ignored ones need the local models, a key or an audio device). The app Live
 tab can start Gemini or Fish sessions; the Fish path in the app is untested against the real
 service. The voice bus, loudness and saved state are real now. The paragraphs below are the earlier
 status notes, kept as written.

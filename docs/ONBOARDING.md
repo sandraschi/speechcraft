@@ -4,12 +4,21 @@ First run on a new Windows machine, in order. Each step says how to check it wor
 
 ## 1. Install
 
+Download `speechcraft-0.4.0-setup.exe` from the
+[latest release](https://github.com/sandraschi/speechcraft/releases/latest) and run it (unsigned:
+SmartScreen may ask, "More info", then "Run anyway"). Then start SpeechCraft from the Start Menu.
+The installer does not put `speechcraft-mcp` on the PATH; it is in
+`%LOCALAPPDATA%\Programs\SpeechCraft`. Or, from the repository:
+
 Tell Claude, Cursor, Antigravity or OpenCode: **Install speechcraft from github sandraschi.**
 Or run `scripts\install-craft.ps1` (see README, Install).
 
 Check: `speechcraft-mcp --version` prints a version.
 
 ## 2. Local models (once, about 900 MB)
+
+In the app: Local Listener, "Install All Models". The Voiceprint Vault and the "Live text" row
+offer their own models the same way. From the repository, with PowerShell:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\fetch-models.ps1

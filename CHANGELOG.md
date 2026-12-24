@@ -1,8 +1,28 @@
 # Changelog
 
+## 0.4.0 - 2026-12-24
+
+Everything in the five "2026-12-24" sections below, which were written while the work was going on
+and keep their headings, plus the 0.3.0 changes: 0.3.0 was built but never published, so this is
+the first release after 0.2.1.
+
+### Added
+- The app installs every model itself: buttons for the speaker model and the cloning model in the
+  Voiceprint Vault, and for live text on the Local Listener screen. Before, these screens named a
+  PowerShell script that the installer does not bring along. The buttons were looked at, not
+  clicked; a test keeps the app and `scripts\fetch-models.ps1` on the same files.
+
+### Fixed
+- The Local Listener form was cut off on the right with the chat panel open, which hid the
+  microphone picker. Its fields are now one below the other.
+
+### When you come from 0.2.1
+- Voices enrolled in the Voiceprint Vault must be enrolled again.
+- The MCP tool `speechcraft_configure_wake` is gone; the wake word belongs to the Local Listener.
+
 ## Unreleased - tier 2, voice cloning (2026-12-24)
 
-Not released.
+Released in 0.4.0.
 
 ### Added
 - **An offline voice from a recording.** A WAV file with 3 to 30 s of clear speech becomes an
@@ -26,7 +46,7 @@ Not released.
 
 ## Unreleased - tier 2, live text (2026-12-24)
 
-Not released.
+Released in 0.4.0.
 
 ### Added
 - **Text while you speak.** After the wake phrase the listener shows the command as it is
@@ -46,7 +66,7 @@ Not released.
 
 ## Unreleased - tier 2, speaker identification (2026-12-24)
 
-Not released.
+Released in 0.4.0.
 
 ### Changed
 - **The Voiceprint Vault uses a trained speaker model** (WeSpeaker CAM++ through sherpa-onnx)
@@ -71,7 +91,7 @@ Not released.
 
 ## Unreleased - tier 2, first block (2026-12-24)
 
-Not released.
+Released in 0.4.0.
 
 ### Added
 - **Health report.** `GET /api/v1/health` now says what works: whether anything can speak and
@@ -98,7 +118,7 @@ Not released.
 
 ## Unreleased - audit fixes of 2026-12-24
 
-Not released. Based on `docs/audit/AUDIT_2026-12-24.md`. Not run: any Gemini or Fish call, the
+Released in 0.4.0. Based on `docs/audit/AUDIT_2026-12-24.md`. Not run: any Gemini or Fish call, the
 installer build.
 
 ### Fixed

@@ -4392,7 +4392,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chrono",
  "clap",
@@ -4411,7 +4411,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4430,7 +4430,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-dsp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "cpal",
  "serde",
@@ -4439,7 +4439,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-local"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "sentencepiece-rs",
  "serde",
@@ -4450,7 +4450,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-mcp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "craft-ai-core 0.1.0",
