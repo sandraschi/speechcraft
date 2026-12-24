@@ -98,6 +98,7 @@ impl SpeechCraftApp {
             offline_voices,
             offline_voices_checked: Some(std::time::Instant::now()),
             listener_label: listener_label(&speechcraft_core::health::listener_state()),
+            speaker_model_installed: speechcraft_core::speaker_id::installed(),
             router_url,
             speak_reply,
             router_reachable: None,
@@ -181,6 +182,7 @@ impl SpeechCraftApp {
                 .map(|v| v.id)
                 .collect();
             self.listener_label = listener_label(&speechcraft_core::health::listener_state());
+            self.speaker_model_installed = speechcraft_core::speaker_id::installed();
             self.offline_voices_checked = Some(std::time::Instant::now());
         }
     }

@@ -1,9 +1,9 @@
 //! Voiceprint Vault: enroll a voice from the microphone and compare later takes
 //! with it.
 //!
-//! The comparison is a cosine similarity over 32 energy and zero-crossing values.
-//! It tells "sounds acoustically similar" from "does not"; it is not a trained
-//! speaker model and must never be used to authenticate anyone. The panel says so.
+//! The comparison uses a trained speaker model (`speechcraft_core::speaker_id`). It
+//! tells voices apart, but a recording of a person matches too, so it must never be
+//! used to authenticate anyone. The panel says so.
 
 use crate::{SpeechCraftApp, StudioScreen};
 use eframe::egui;
@@ -67,21 +67,27 @@ impl SpeechCraftApp {
         ui.label("Enroll a voice from the microphone and compare later takes with it.");
         ui.add_space(6.0);
 
-        egui::Frame::group(ui.style())
-            .fill(palette.card_fill)
-            .stroke(egui::Stroke::new(1.5, palette.accent_warn))
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new("Experimental - not authentication")
-                        .strong()
-                        .color(palette.accent_warn),
-                );
-                ui.label(
-                    "The comparison uses 32 loudness and zero-crossing values, not a trained speaker \
-                     model. It reacts to the microphone, the room and the words as much as to the \
-                     person. Do not use it to unlock or approve anything.",
-                );
-            });
+        ui.label(
+            egui::RichText::new(
+                "The Local Listener puts the name of an enrolled voice on the commands it sends. \
+                 A recording of a person matches too, so this is no lock.",
+            )
+            .color(dim),
+        );
+        if !self.speaker_model_installed {
+            egui::Frame::group(ui.style())
+                .fill(palette.card_fill)
+                .stroke(egui::Stroke::new(1.5, palette.accent_warn))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("The speaker model is not installed (29 MB)")
+                            .strong()
+                            .color(palette.accent_warn),
+                    );
+                    ui.label("Run this in PowerShell in the SpeechCraft folder:");
+                    ui.monospace("scripts\\fetch-models.ps1 -Only vad,speaker");
+                });
+        }
         ui.add_space(10.0);
 
         // Enroll
@@ -113,7 +119,8 @@ impl SpeechCraftApp {
                             .hint_text("e.g. Sandra, desk mic"),
                     );
                     let id = profile_id_from(&self.vp_name);
-                    let can = self.is_capturing_mic && !id.is_empty();
+                    let can =
+                        self.is_capturing_mic && self.speaker_model_installed && !id.is_empty();
                     if ui
                         .add_enabled(can, egui::Button::new("Enroll last 3 seconds"))
                         .clicked()
@@ -194,18 +201,31 @@ impl SpeechCraftApp {
             match self.recent_take() {
                 Ok(samples) => {
                     if let Some(vp) = self.engine.voiceprints.get(i) {
-                        let res = self.engine.voiceprint_enclave.verify(
-                            &samples,
-                            &vp.embedding,
-                            &vp.profile_id,
+                        let name = vp.name.clone();
+                        let res = self.engine.dispatch(
+                            Command::VerifyVoiceprint {
+                                profile_id: vp.profile_id.clone(),
+                                samples,
+                            },
+                            &self.store,
                         );
-                        self.vp_result = Some(format!(
-                            "'{}': similarity {:.0}% ({} the {:.0}% line). Acoustic similarity only.",
-                            vp.name,
-                            res.similarity * 100.0,
-                            if res.is_authenticated { "above" } else { "below" },
-                            res.threshold * 100.0
-                        ));
+                        self.vp_result = Some(if res["success"] == true {
+                            format!(
+                                "{} '{name}' (score {:.2}, same voice from {:.2}).",
+                                if res["is_match"] == true {
+                                    "Sounds like"
+                                } else {
+                                    "Does not sound like"
+                                },
+                                res["similarity"].as_f64().unwrap_or(0.0),
+                                res["threshold"].as_f64().unwrap_or(0.0)
+                            )
+                        } else {
+                            format!(
+                                "Not compared: {}",
+                                res["error"].as_str().unwrap_or("unknown error")
+                            )
+                        });
                     }
                 }
                 Err(e) => self.vp_result = Some(e),

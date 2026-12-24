@@ -88,6 +88,10 @@ pub struct VoiceprintProfile {
     pub accent: String,
     pub sample_count: usize,
     pub similarity_confidence: f32,
+    /// How `embedding` was made: `speechcraft_local::speaker::METHOD` for the trained
+    /// speaker model, empty for the earlier 32-value loudness method.
+    #[serde(default)]
+    pub method: String,
     pub embedding: Vec<f32>,
 }
 

@@ -20,6 +20,7 @@ pub mod listen;
 pub mod live;
 pub mod models;
 pub mod speak;
+pub mod speaker_id;
 pub mod storage;
 pub mod voice_bus;
 

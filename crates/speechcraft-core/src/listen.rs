@@ -110,6 +110,8 @@ pub struct Listener {
     wake_label: String,
     since_wake_s: f32,
     command_started: bool,
+    /// Enrolled voices a command is compared with; empty names nobody.
+    pub voices: Vec<crate::models::VoiceprintProfile>,
 }
 
 fn label(text: &str) -> String {
@@ -150,6 +152,7 @@ impl Listener {
             wake_label: String::new(),
             since_wake_s: 0.0,
             command_started: false,
+            voices: Vec::new(),
         })
     }
 
@@ -275,7 +278,15 @@ impl Listener {
             return;
         }
         let wake = self.wake_label.clone();
-        out.push(Action::Route(self.intent(&wake, text)));
+        let mut intent = self.intent(&wake, text);
+        // An enrolled voice names the speaker; otherwise the configured name stays.
+        if let Some((name, score)) = crate::speaker_id::identify(samples, &self.voices) {
+            out.push(Action::Event(
+                json!({"event": "speaker", "name": name, "score": score}),
+            ));
+            intent.speaker = name;
+        }
+        out.push(Action::Route(intent));
     }
 }
 
@@ -347,6 +358,7 @@ pub fn run_with_callback(
     use crate::speak::{speaker, SpeakRequest};
 
     let mut listener = Listener::open(cfg)?;
+    listener.voices = crate::storage::load_voiceprints();
     let mut audio =
         CpalAudio::open_with(listener.config().mic.as_deref()).map_err(|f| f.message)?;
     on_event(&json!({

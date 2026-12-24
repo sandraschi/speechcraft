@@ -125,6 +125,8 @@ pub struct SpeechCraftApp {
     /// The always-on listener as its heartbeat file reports it (text, is a fault),
     /// re-read with the offline voices. It may run in another process.
     pub listener_label: (String, bool),
+    /// Whether voices can be enrolled and compared; refreshed with the offline voices.
+    pub speaker_model_installed: bool,
 
     // Voice-bus router + AI provider state (honest live/fallback)
     pub router_url: String,

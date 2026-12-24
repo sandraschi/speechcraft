@@ -255,6 +255,7 @@ pub fn report(deep: bool) -> Value {
             "parakeet": inv.parakeet,
             "sense_voice": inv.sense_voice,
             "cohere_transcribe": inv.cohere_transcribe,
+            "speaker": inv.speaker,
         },
         "audio": audio,
         "bus": {

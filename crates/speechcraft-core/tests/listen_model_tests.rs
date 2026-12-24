@@ -62,6 +62,59 @@ fn wake_phrase_then_command_goes_to_the_bus() {
     assert_eq!(l.state(), State::Waiting);
 }
 
+/// Enrolment through the engine, then the listener: an enrolled voice puts its name on the
+/// command, and a voice nobody enrolled keeps the configured name. (The enrolled 3 s and the
+/// command come from one clip and overlap; `speaker_errors_by_length` in speechcraft-local
+/// measures separate pieces.)
+#[test]
+#[ignore = "needs local models and the speaker model"]
+fn an_enrolled_voice_is_named_on_the_bus_intent() {
+    use speechcraft_core::{Command, SpeechCraftEngine};
+    let store = databasecraft_store::DatabaseStore::open_in_memory().expect("store");
+    let mut engine = SpeechCraftEngine::new();
+    for (name, file) in [("Reader", "0.wav"), ("Other", "1.wav")] {
+        let res = engine.dispatch(
+            Command::EnrollVoiceprint {
+                profile_id: name.to_lowercase(),
+                name: name.to_string(),
+                gender: String::new(),
+                accent: String::new(),
+                samples: clip(file)[..48_000].to_vec(),
+            },
+            &store,
+        );
+        assert_eq!(res["success"], true, "{res}");
+    }
+    let silent = engine.dispatch(
+        Command::EnrollVoiceprint {
+            profile_id: "nobody".to_string(),
+            name: "Nobody".to_string(),
+            gender: String::new(),
+            accent: String::new(),
+            samples: vec![0.0; 48_000],
+        },
+        &store,
+    );
+    assert_eq!(silent["success"], false, "silence was enrolled");
+
+    let speaker_with = |voices: Vec<speechcraft_core::VoiceprintProfile>| {
+        let mut c = cfg(&["early nightfall"], &[]);
+        c.speaker = "desk".into();
+        let mut l = Listener::open(c).expect("listener");
+        l.voices = voices;
+        run(&mut l, &clip("0.wav"))
+            .into_iter()
+            .find_map(|a| match a {
+                Action::Route(i) => Some(i.speaker),
+                _ => None,
+            })
+            .expect("a routed command")
+    };
+    assert_eq!(speaker_with(engine.voiceprints.clone()), "Reader");
+    assert_eq!(speaker_with(engine.voiceprints[1..].to_vec()), "desk");
+    assert_eq!(speaker_with(Vec::new()), "desk");
+}
+
 #[test]
 #[ignore = "needs local models"]
 fn no_wake_phrase_means_nothing_is_sent() {

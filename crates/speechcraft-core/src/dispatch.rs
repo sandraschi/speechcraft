@@ -13,6 +13,7 @@ use crate::voice_bus::VoiceBusManager;
 use databasecraft_store::DatabaseStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use speechcraft_local::speaker::{cosine, METHOD, SAME_SPEAKER_THRESHOLD};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "command", content = "params")]
@@ -77,7 +78,8 @@ pub struct SpeechCraftEngine {
     pub voice_bus: VoiceBusManager,
     pub capture_manager: speechcraft_dsp::AudioCaptureManager,
     pub synth: speechcraft_dsp::AcousticSynthesizer,
-    pub voiceprint_enclave: speechcraft_dsp::VoiceprintEnclave,
+    /// Turns a 16 kHz recording into a voice vector; tests put a stand-in here.
+    pub embed_voice: fn(&[f32]) -> Result<Vec<f32>, String>,
     pub timeline: Vec<SpokenTimelineItem>,
     pub voiceprints: Vec<VoiceprintProfile>,
     pub settings: SpeechCraftSettings,
@@ -110,7 +112,6 @@ impl SpeechCraftEngine {
         let bus = VoiceBusManager::default();
         let capture = speechcraft_dsp::AudioCaptureManager::new();
         let synth = speechcraft_dsp::AcousticSynthesizer::new();
-        let enclave = speechcraft_dsp::VoiceprintEnclave::default();
 
         // No seeded paragraphs and no seeded voiceprints: until 2026-12-24 two made-up
         // profiles ("42 samples, 99% confidence") and a "rendered" paragraph were shown
@@ -119,7 +120,7 @@ impl SpeechCraftEngine {
             voice_bus: bus,
             capture_manager: capture,
             synth,
-            voiceprint_enclave: enclave,
+            embed_voice: crate::speaker_id::embed_recording,
             timeline: Vec::new(),
             voiceprints: Vec::new(),
             settings: SpeechCraftSettings::default(),
@@ -289,23 +290,34 @@ impl SpeechCraftEngine {
                 samples,
             } => {
                 let profile = self.voiceprints.iter().find(|p| p.profile_id == profile_id);
-                if let Some(prof) = profile {
-                    let match_res =
-                        self.voiceprint_enclave
-                            .verify(&samples, &prof.embedding, &profile_id);
-                    json!({
-                        "success": true,
-                        "profile_id": profile_id,
-                        "similarity": match_res.similarity,
-                        "is_match": match_res.is_authenticated,
-                        "threshold": match_res.threshold,
-                        "note": "Experimental acoustic similarity (32 energy and zero-crossing features), not a trained speaker model. Do not use it for authentication."
-                    })
-                } else {
-                    json!({
+                let Some(prof) = profile else {
+                    return json!({
                         "success": false,
                         "error": format!("Profile '{profile_id}' not enrolled")
-                    })
+                    });
+                };
+                if prof.method != METHOD {
+                    return json!({
+                        "success": false,
+                        "error": format!(
+                            "Profile '{profile_id}' was enrolled before the trained speaker model; enroll it again"
+                        )
+                    });
+                }
+                match (self.embed_voice)(&samples) {
+                    Ok(probe) => {
+                        let similarity = cosine(&probe, &prof.embedding);
+                        json!({
+                            "success": true,
+                            "profile_id": profile_id,
+                            "similarity": similarity,
+                            "is_match": similarity >= SAME_SPEAKER_THRESHOLD,
+                            "threshold": SAME_SPEAKER_THRESHOLD,
+                            "method": METHOD,
+                            "note": "Tells voices apart; a recording of the person matches too. Not authentication."
+                        })
+                    }
+                    Err(e) => json!({ "success": false, "error": e }),
                 }
             }
             Command::EnrollVoiceprint {
@@ -318,17 +330,10 @@ impl SpeechCraftEngine {
                 if profile_id.trim().is_empty() {
                     return json!({ "success": false, "error": "profile_id is empty" });
                 }
-                // Under half a second of 16 kHz audio says nothing about a voice.
-                if samples.len() < 8_000 {
-                    return json!({
-                        "success": false,
-                        "error": format!(
-                            "need at least 8000 samples (0.5 s at 16 kHz), got {}",
-                            samples.len()
-                        )
-                    });
-                }
-                let embedding = self.voiceprint_enclave.extract_embedding(&samples);
+                let embedding = match (self.embed_voice)(&samples) {
+                    Ok(v) => v,
+                    Err(e) => return json!({ "success": false, "error": e }),
+                };
                 let prof = VoiceprintProfile {
                     profile_id: profile_id.clone(),
                     name,
@@ -337,6 +342,7 @@ impl SpeechCraftEngine {
                     sample_count: samples.len(),
                     // Not a measured value; kept at 0 so nothing displays a made-up confidence.
                     similarity_confidence: 0.0,
+                    method: METHOD.to_string(),
                     embedding,
                 };
                 self.voiceprints.retain(|p| p.profile_id != profile_id);
@@ -426,9 +432,25 @@ impl SpeechCraftEngine {
                 }
             }
             Command::ListVoiceprints => {
+                // Without the vectors: they are biometric data and hundreds of numbers each.
+                let list: Vec<Value> = self
+                    .voiceprints
+                    .iter()
+                    .map(|p| {
+                        json!({
+                            "profile_id": p.profile_id,
+                            "name": p.name,
+                            "gender": p.gender,
+                            "accent": p.accent,
+                            "sample_count": p.sample_count,
+                            "method": p.method,
+                            "usable": p.method == METHOD
+                        })
+                    })
+                    .collect();
                 json!({
                     "success": true,
-                    "voiceprints": self.voiceprints
+                    "voiceprints": list
                 })
             }
             Command::ListOutputDevices => {
@@ -596,6 +618,12 @@ mod tests {
     fn voiceprint_enrollment_needs_real_audio_and_replaces_by_id() {
         let store = DatabaseStore::open_in_memory().unwrap();
         let mut engine = SpeechCraftEngine::new();
+        // A stand-in for the model, which CI does not have: the first sample decides the voice.
+        engine.embed_voice = |s| match s {
+            [first, _, _, _, ..] if *first < 0.5 => Ok(vec![1.0, 0.0]),
+            [_, _, _, _, ..] => Ok(vec![0.0, 1.0]),
+            _ => Err("not enough speech".to_string()),
+        };
         let enroll = |e: &mut SpeechCraftEngine, n: usize| {
             e.dispatch(
                 Command::EnrollVoiceprint {
@@ -611,6 +639,23 @@ mod tests {
         assert_eq!(enroll(&mut engine, 3)["success"], false);
         assert_eq!(enroll(&mut engine, 16_000)["success"], true);
         assert_eq!(enroll(&mut engine, 16_000)["total_voiceprints"], 1);
+        let verify = |e: &mut SpeechCraftEngine, first: f32| {
+            e.dispatch(
+                Command::VerifyVoiceprint {
+                    profile_id: "me".to_string(),
+                    samples: vec![first; 16_000],
+                },
+                &store,
+            )
+        };
+        assert_eq!(verify(&mut engine, 0.1)["is_match"], true);
+        assert_eq!(verify(&mut engine, 0.9)["is_match"], false);
+        let listed = engine.dispatch(Command::ListVoiceprints, &store);
+        assert_eq!(listed["voiceprints"][0]["usable"], true);
+        assert!(listed["voiceprints"][0].get("embedding").is_none());
+        // A profile from the old method is refused, not compared.
+        engine.voiceprints[0].method.clear();
+        assert_eq!(verify(&mut engine, 0.1)["success"], false);
         let missing = engine.dispatch(
             Command::VerifyVoiceprint {
                 profile_id: "nobody".to_string(),
