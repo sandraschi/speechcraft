@@ -111,6 +111,34 @@ impl LocalListenerPanel {
         self.start_download(vec![id, "lexicon-en"], status_msg);
     }
 
+    /// A button that installs models, for a card whose model is missing. Shows the running
+    /// download or the last error instead of failing silently.
+    pub fn install_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        ids: &[&'static str],
+        status_msg: &mut String,
+    ) {
+        let (busy, error) = {
+            let s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
+            (s.downloading, s.last_error.clone())
+        };
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+                self.start_download(ids.to_vec(), status_msg);
+            }
+            if busy {
+                ui.spinner();
+                ui.label("Downloading...");
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(500));
+            } else if let Some(e) = error {
+                ui.label(e);
+            }
+        });
+    }
+
     fn start_download(&mut self, ids: Vec<&'static str>, status_msg: &mut String) {
         {
             let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
@@ -443,7 +471,7 @@ impl LocalListenerPanel {
             .show(ui, |ui| {
                 ui.add_enabled_ui(!running, |ui| {
                     egui::Grid::new("local_listen_cfg_grid")
-                        .num_columns(4)
+                        .num_columns(2)
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
                             ui.label("STT Engine:");
@@ -465,6 +493,7 @@ impl LocalListenerPanel {
                                 );
                             });
 
+                            ui.end_row();
                             ui.label("Microphone:");
                             let mic_lbl = self
                                 .selected_mic
@@ -503,25 +532,33 @@ impl LocalListenerPanel {
                                             there,
                                             egui::Button::selectable(self.partial == lang, label),
                                         )
-                                        .on_disabled_hover_text(format!(
-                                            "Not installed: scripts\\fetch-models.ps1 -Only stream-{lang}"
-                                        ))
+                                        .on_disabled_hover_text("Not installed")
                                         .clicked()
                                     {
                                         self.partial = lang.to_string();
                                     }
+                                }
+                                if self.inventory.partial.len() < 2 {
+                                    self.install_button(
+                                        ui,
+                                        "Install (115 MB)",
+                                        &["stream-en", "stream-de"],
+                                        status_msg,
+                                    );
                                 }
                             });
                             ui.end_row();
 
                             ui.label("Wake Phrase:");
                             ui.text_edit_singleline(&mut self.wake_phrase);
+                            ui.end_row();
                             ui.label("Emergency:");
                             ui.text_edit_singleline(&mut self.emergency_phrase);
                             ui.end_row();
 
                             ui.label("Fleet Bus URL:");
                             ui.text_edit_singleline(&mut self.router_url);
+                            ui.end_row();
                             ui.label("Greeting:");
                             ui.horizontal(|ui| {
                                 ui.text_edit_singleline(&mut self.greeting);
@@ -532,7 +569,7 @@ impl LocalListenerPanel {
                 });
 
                 ui.add_space(6.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let models_ready = self.models_ready();
                     if !running {
                         if ui
@@ -551,7 +588,9 @@ impl LocalListenerPanel {
 
                     ui.separator();
                     ui.label("Direct Fleet Intent Test:");
-                    ui.text_edit_singleline(&mut self.test_transcript);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.test_transcript).desired_width(180.0),
+                    );
                     if ui.button("POST /api/voice/intent").clicked()
                         && !self.test_transcript.trim().is_empty()
                     {
@@ -699,6 +738,73 @@ impl LocalListenerPanel {
     }
 }
 
+/// What the app can install: id, file that proves it is there, path under the sherpa-onnx
+/// releases, archive or plain file. `scripts/fetch-models.ps1` lists the same files.
+const DOWNLOADS: [(&str, &str, &str, bool); 10] = [
+    (
+        "vad",
+        "silero_vad.onnx",
+        "asr-models/silero_vad.onnx",
+        false,
+    ),
+    (
+        "kws",
+        "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/tokens.txt",
+        "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+        true,
+    ),
+    (
+        "parakeet",
+        "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt",
+        "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        true,
+    ),
+    (
+        "sensevoice",
+        "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt",
+        "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+        true,
+    ),
+    // Offline voices (Piper through sherpa-onnx), see speechcraft_local::tts.
+    (
+        "voice-en",
+        "vits-piper-en_US-lessac-medium/tokens.txt",
+        "tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
+        true,
+    ),
+    // The pronunciation lexicon the voice needs (sherpa-onnx 2.x has no phonemizer).
+    (
+        "lexicon-en",
+        "lexicon-en-us.txt",
+        "tts-models/lexicon-en-us.txt",
+        false,
+    ),
+    (
+        "speaker",
+        "wespeaker_en_voxceleb_CAM++.onnx",
+        "speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",
+        false,
+    ),
+    (
+        "stream-en",
+        "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/tokens.txt",
+        "asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2",
+        true,
+    ),
+    (
+        "stream-de",
+        "sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06/tokens.txt",
+        "asr-models/sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06.tar.bz2",
+        true,
+    ),
+    (
+        "voice-clone",
+        "sherpa-onnx-pocket-tts-int8-2026-01-26/vocab.json",
+        "tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2",
+        true,
+    ),
+];
+
 /// Downloads missing sherpa-onnx models into `root` using system `curl` and `tar`.
 fn download_models_blocking(
     root: &std::path::Path,
@@ -710,49 +816,8 @@ fn download_models_blocking(
     std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
 
     let base = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
-    let items: [(&str, &str, &str, bool); 6] = [
-        (
-            "vad",
-            "silero_vad.onnx",
-            "asr-models/silero_vad.onnx",
-            false,
-        ),
-        (
-            "kws",
-            "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/tokens.txt",
-            "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
-            true,
-        ),
-        (
-            "parakeet",
-            "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/tokens.txt",
-            "asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-            true,
-        ),
-        (
-            "sensevoice",
-            "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17/tokens.txt",
-            "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
-            true,
-        ),
-        // Offline voices (Piper through sherpa-onnx), see speechcraft_local::tts.
-        (
-            "voice-en",
-            "vits-piper-en_US-lessac-medium/tokens.txt",
-            "tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
-            true,
-        ),
-        // The pronunciation lexicon the voice needs (sherpa-onnx 2.x has no phonemizer).
-        (
-            "lexicon-en",
-            "lexicon-en-us.txt",
-            "tts-models/lexicon-en-us.txt",
-            false,
-        ),
-    ];
-
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
-    for (id, check, rel_url, is_archive) in items {
+    for (id, check, rel_url, is_archive) in DOWNLOADS {
         if !wanted.contains(&id) {
             continue;
         }
@@ -798,4 +863,21 @@ fn download_models_blocking(
         on_progress(&format!("{id}: installed"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DOWNLOADS;
+
+    /// The app and the script install the same files, so a card can offer a button.
+    #[test]
+    fn the_app_downloads_what_the_script_downloads() {
+        let script = include_str!("../../../scripts/fetch-models.ps1");
+        for (id, check, url, _) in DOWNLOADS {
+            assert!(script.contains(&format!("$base/{url}")), "{id}: {url}");
+            assert!(script.contains(&check.replace('/', "\\")), "{id}: {check}");
+        }
+        let entries = script.lines().filter(|l| l.contains("@{ id =")).count();
+        assert_eq!(entries, DOWNLOADS.len());
+    }
 }

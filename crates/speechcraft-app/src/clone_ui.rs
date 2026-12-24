@@ -62,12 +62,15 @@ impl SpeechCraftApp {
                 );
                 if !speak::can_clone() {
                     ui.label(
-                        egui::RichText::new(
-                            "The voice cloning model is not installed. In PowerShell:",
-                        )
-                        .color(palette.accent_warn),
+                        egui::RichText::new("The voice cloning model is not installed (98 MB)")
+                            .color(palette.accent_warn),
                     );
-                    ui.monospace("scripts\\fetch-models.ps1 -Only vad,speaker,voice-clone");
+                    self.local_listener.install_button(
+                        ui,
+                        "Install the cloning model",
+                        &["vad", "speaker", "voice-clone"],
+                        &mut self.status_msg,
+                    );
                     return;
                 }
                 let busy = self.clone.making.is_some();

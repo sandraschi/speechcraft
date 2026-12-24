@@ -84,8 +84,12 @@ impl SpeechCraftApp {
                             .strong()
                             .color(palette.accent_warn),
                     );
-                    ui.label("Run this in PowerShell in the SpeechCraft folder:");
-                    ui.monospace("scripts\\fetch-models.ps1 -Only vad,speaker");
+                    self.local_listener.install_button(
+                        ui,
+                        "Install the speaker model",
+                        &["vad", "speaker"],
+                        &mut self.status_msg,
+                    );
                 });
         }
         ui.add_space(10.0);
