@@ -66,6 +66,8 @@ pub struct Inventory {
     pub parakeet: bool,
     pub sense_voice: bool,
     pub cohere_transcribe: bool,
+    /// Ids of the installed offline voices (see `tts`). Empty means none.
+    pub voices: Vec<String>,
 }
 
 #[must_use]
@@ -83,6 +85,7 @@ pub fn inventory(root: &Path) -> Inventory {
         parakeet: root.join(PARAKEET_DIR).join("tokens.txt").is_file(),
         sense_voice: root.join(SENSE_VOICE_DIR).join("tokens.txt").is_file(),
         cohere_transcribe: cohere_present,
+        voices: crate::tts::voices(root).into_iter().map(|v| v.id).collect(),
     }
 }
 

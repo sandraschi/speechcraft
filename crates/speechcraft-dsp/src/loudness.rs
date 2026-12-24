@@ -150,34 +150,85 @@ pub fn sample_peak_db(samples: &[f32]) -> f32 {
     }
 }
 
+/// Taps on each side of the interpolation point for [`true_peak_db`].
+const TP_HALF: usize = 12;
+
+/// True peak in dBTP: the highest magnitude of the signal between the samples as well as
+/// on them, estimated by 4x oversampling with a Hann-windowed sinc (ITU-R BS.1770-4
+/// Annex 2 asks for at least 4x). A converter or a resampler reconstructs those in-between
+/// values, so a clip whose samples all stay under the ceiling can still overshoot it.
+#[must_use]
+pub fn true_peak_db(samples: &[f32]) -> f32 {
+    // One coefficient set per fractional offset 1/4, 2/4, 3/4. Offset 0 is the samples.
+    let mut phases = [[0.0f32; 2 * TP_HALF]; 3];
+    for (p, taps) in phases.iter_mut().enumerate() {
+        let frac = (p as f32 + 1.0) / 4.0;
+        for (k, tap) in taps.iter_mut().enumerate() {
+            // Tap k sits at sample offset (k - TP_HALF + 1) from the left neighbour.
+            let x = (k as f32 - TP_HALF as f32 + 1.0) - frac;
+            let sinc = if x.abs() < 1e-6 {
+                1.0
+            } else {
+                (std::f32::consts::PI * x).sin() / (std::f32::consts::PI * x)
+            };
+            let w = 0.5 + 0.5 * (std::f32::consts::PI * x / TP_HALF as f32).cos();
+            *tap = sinc * w;
+        }
+    }
+    let mut peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    let n = samples.len() as isize;
+    for i in 0..n {
+        for taps in &phases {
+            let mut acc = 0.0f32;
+            for (k, tap) in taps.iter().enumerate() {
+                let j = i + k as isize - TP_HALF as isize + 1;
+                if j >= 0 && j < n {
+                    acc += samples[j as usize] * tap;
+                }
+            }
+            peak = peak.max(acc.abs());
+        }
+    }
+    if peak > 1e-7 {
+        20.0 * peak.log10()
+    } else {
+        SILENCE_LUFS
+    }
+}
+
 /// What [`normalize`] did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Normalized {
     pub before_lufs: f32,
     pub after_lufs: f32,
     pub gain_db: f32,
+    /// Sample peak after the gain, dBFS.
     pub peak_db: f32,
-    /// The gain was held back so the peak stays under the ceiling; the target was not reached.
+    /// True peak after the gain, dBTP (see [`true_peak_db`]).
+    pub true_peak_db: f32,
+    /// The gain was held back so the true peak stays under the ceiling; the target was not reached.
     pub peak_limited: bool,
 }
 
 /// Scales `samples` to `target_lufs` with one gain for the whole clip, never
-/// lifting the sample peak above `ceiling_db` (dBFS). No compression: when the
+/// lifting the true peak above `ceiling_db` (dBTP). No compression: when the
 /// ceiling stops the gain, the result is quieter than the target and says so.
 pub fn normalize(samples: &mut [f32], rate: u32, target_lufs: f32, ceiling_db: f32) -> Normalized {
     let before = integrated_lufs(samples, rate);
     let peak_before = sample_peak_db(samples);
+    let true_before = true_peak_db(samples);
     if before <= SILENCE_LUFS {
         return Normalized {
             before_lufs: before,
             after_lufs: before,
             gain_db: 0.0,
             peak_db: peak_before,
+            true_peak_db: true_before,
             peak_limited: false,
         };
     }
     let wanted = target_lufs - before;
-    let headroom = ceiling_db - peak_before;
+    let headroom = ceiling_db - true_before;
     let gain_db = wanted.min(headroom);
     let gain = 10f32.powf(gain_db / 20.0);
     for s in samples.iter_mut() {
@@ -188,6 +239,7 @@ pub fn normalize(samples: &mut [f32], rate: u32, target_lufs: f32, ceiling_db: f
         after_lufs: integrated_lufs(samples, rate),
         gain_db,
         peak_db: sample_peak_db(samples),
+        true_peak_db: true_before + gain_db,
         peak_limited: wanted > headroom + 1e-3,
     }
 }
@@ -200,6 +252,45 @@ mod tests {
         (0..(rate as f32 * seconds) as usize)
             .map(|i| amplitude * (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin())
             .collect()
+    }
+
+    #[test]
+    fn true_peak_finds_what_lies_between_the_samples() {
+        // A sine at a quarter of the sample rate, sampled 45 degrees off its crests:
+        // every sample is 0.707, the wave itself reaches 1.0.
+        let rate = 48_000u32;
+        let off_crest: Vec<f32> = (0..4800)
+            .map(|i| {
+                (2.0 * std::f32::consts::PI * 12_000.0 * i as f32 / rate as f32
+                    + std::f32::consts::FRAC_PI_4)
+                    .sin()
+            })
+            .collect();
+        assert!((sample_peak_db(&off_crest) + 3.01).abs() < 0.05);
+        let tp = true_peak_db(&off_crest);
+        assert!(tp.abs() < 0.3, "true peak {tp} dBTP, expected about 0");
+        // A slow sine has its crests on the samples: both readings agree.
+        let slow = sine(100.0, 0.5, rate, 0.5);
+        assert!((true_peak_db(&slow) - sample_peak_db(&slow)).abs() < 0.05);
+        assert_eq!(true_peak_db(&[]), SILENCE_LUFS);
+    }
+
+    #[test]
+    fn normalize_holds_the_true_peak_under_the_ceiling() {
+        let rate = 48_000u32;
+        let mut clip: Vec<f32> = (0..rate as usize * 2)
+            .map(|i| {
+                0.05 * (2.0 * std::f32::consts::PI * 12_000.0 * i as f32 / rate as f32
+                    + std::f32::consts::FRAC_PI_4)
+                    .sin()
+            })
+            .collect();
+        let n = normalize(&mut clip, rate, 0.0, -1.0);
+        assert!(n.peak_limited);
+        assert!(true_peak_db(&clip) <= -0.9, "{}", true_peak_db(&clip));
+        assert!((n.true_peak_db - true_peak_db(&clip)).abs() < 0.05);
+        // The sample peak alone would have allowed about 3 dB more.
+        assert!(n.peak_db < -3.5, "{}", n.peak_db);
     }
 
     #[test]
