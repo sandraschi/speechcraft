@@ -27,14 +27,14 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 
 ## Usage (GUI, CLI & MCP)
 
-### Desktop GUI (`speechcraft.exe`)
+### In the window (`speechcraft.exe`)
 - `Ctrl+B` toggles the top Buttonbar; `Ctrl+Shift+B` toggles the Left Sidebar; `Ctrl+J` toggles the Right Chat Dock.
 - `Ctrl+MouseWheel` zooms the entire UI; `F1` opens Keyboard Shortcuts; `Esc` closes help dialogs.
 - `speechcraft.exe --screen timeline` opens the app on one screen (`dashboard`, `live`, `listener`, `cockpit`, `prosody`, `timeline`, `vault`, `llm`, `settings`, `help`).
 - Settings, the timeline and enrolled voices are saved under `%LOCALAPPDATA%\speechcraft` (`settings.json`, `timeline.json`, `voiceprints.json`). **Settings > Open data folder** shows it.
 - `Settings` contains the full Craft Skinning card (11 palettes, 5 card decorations, 7 backdrops including Baroque Gold Damask).
 
-### CLI & HTTP Voice Service (`speechcraft-mcp.exe`)
+### On the command line (`speechcraft-mcp.exe`)
 - `speechcraft-mcp --serve` starts the HTTP TTS + Gemini 4 Live service on `127.0.0.1:14132`:
   - `POST /api/v1/speak` (`{text, voice?, style?, wait?}`)
   - `POST /api/v1/tts` (returns `audio/wav`)
@@ -43,8 +43,8 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - `speechcraft-mcp live-try --seconds 15` runs a terminal Gemini 4 Live voice test; add `--provider fish` for Fish Audio Realtime1-Mini (needs `FISH_API_KEY` or `--set-fish-key`).
 - `speechcraft-mcp listen` / `transcribe <wav>` / `models` drives the local `sherpa-onnx` engine.
 
-### MCP Server (`speechcraft-mcp --mcp`)
-- Correction 2026-12-24: there is no `--mcp` flag. Run `speechcraft-mcp` with no arguments to get the stdio server.
+### For agents (MCP) (`speechcraft-mcp`, no arguments)
+- Until 2026-12-24 this section was headed "MCP Server (`speechcraft-mcp --mcp`)". There is no `--mcp` flag; the stdio server starts when `speechcraft-mcp` is run with no arguments.
 - Speaks MCP JSON-RPC over stdio with 24 tools: speech (`speechcraft_speak`, `speechcraft_stop_speaking`, `speechcraft_voices`), offline transcription (`speechcraft_transcribe`, `speechcraft_models`), status and devices, the voice bus (`speechcraft_route_intent`, `speechcraft_probe_router`), the timeline and its WAV export, settings, the bundled skill, and the shared LLM configuration. Tools that only read carry `readOnlyHint`. Three older tools (`speechcraft_synthesize`, `speechcraft_configure_wake`, `speechcraft_verify_voiceprint`) say in their descriptions that they are legacy or experimental.
 - Register with Claude Desktop, Cursor, or Antigravity via `scripts\install-craft.ps1 -RegisterClients`.
 
