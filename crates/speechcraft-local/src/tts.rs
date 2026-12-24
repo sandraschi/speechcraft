@@ -3,6 +3,11 @@
 //! A voice is a folder under the model root, as unpacked from a sherpa-onnx `tts-models`
 //! archive: `vits-piper-<locale>-<name>-<quality>` (one speaker, one language) or
 //! `kokoro-<...>` (several speakers). Nothing here needs a network or a key.
+//!
+//! sherpa-onnx 2.x has no built-in phonemizer (the espeak-ng one was removed), so a voice
+//! also needs a pronunciation lexicon: a `lexicon*.txt` in its own folder, or for English
+//! voices [`LEXICON_EN`] in the model root. Upstream publishes an English (US) lexicon only;
+//! a Piper voice of another language is not listed here because it could not speak.
 
 use crate::{Error, Result};
 use sherpa_onnx::{
@@ -14,8 +19,8 @@ use std::sync::{Mutex, PoisonError};
 
 /// The English voice `scripts/fetch-models.ps1 -Only voice-en` installs.
 pub const DEFAULT_VOICE_EN: &str = "vits-piper-en_US-lessac-medium";
-/// The German voice `scripts/fetch-models.ps1 -Only voice-de` installs.
-pub const DEFAULT_VOICE_DE: &str = "vits-piper-de_DE-thorsten-medium";
+/// The English pronunciation lexicon in the model root, installed with the voice.
+pub const LEXICON_EN: &str = "lexicon-en-us.txt";
 
 /// The model family of a voice folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -57,7 +62,34 @@ fn onnx_in(dir: &Path) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
-/// The offline voices installed under `root`, sorted by id.
+/// The lexicons a voice speaks with: those in its own folder, else the English one in the
+/// model root for an English voice. Empty when it has none and so cannot speak.
+fn lexicons_for(dir: &Path, id: &str) -> Vec<PathBuf> {
+    let mut own: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("lexicon") && n.ends_with(".txt"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    own.sort();
+    if !own.is_empty() {
+        return own;
+    }
+    let english = locale_of(id).starts_with("en") || id.starts_with("kokoro-en");
+    let shared = dir.parent().map(|root| root.join(LEXICON_EN));
+    match shared {
+        Some(p) if english && p.is_file() => vec![p],
+        _ => Vec::new(),
+    }
+}
+
+/// The offline voices under `root` that can speak (model files and a lexicon), sorted by id.
 #[must_use]
 pub fn voices(root: &Path) -> Vec<LocalVoice> {
     let mut out = Vec::new();
@@ -82,6 +114,9 @@ pub fn voices(root: &Path) -> Vec<LocalVoice> {
         } else {
             continue;
         };
+        if lexicons_for(&dir, &id).is_empty() {
+            continue;
+        }
         out.push(LocalVoice {
             locale: locale_of(&id),
             id,
@@ -118,8 +153,14 @@ fn path_string(p: PathBuf) -> String {
 fn config_for(voice: &LocalVoice, threads: i32) -> Result<OfflineTtsConfig> {
     let dir = &voice.dir;
     let tokens = crate::models::file(dir, "tokens.txt")?;
-    let espeak = dir.join("espeak-ng-data");
-    let data_dir = espeak.is_dir().then(|| path_string(espeak));
+    let lexicons: Vec<String> = lexicons_for(dir, &voice.id)
+        .into_iter()
+        .map(path_string)
+        .collect();
+    if lexicons.is_empty() {
+        return Err(Error::MissingModel(dir.join(LEXICON_EN)));
+    }
+    let lexicon = Some(lexicons.join(","));
     let mut model = OfflineTtsModelConfig {
         num_threads: threads.max(1),
         ..Default::default()
@@ -130,34 +171,19 @@ fn config_for(voice: &LocalVoice, threads: i32) -> Result<OfflineTtsConfig> {
             model.vits = OfflineTtsVitsModelConfig {
                 model: Some(path_string(onnx)),
                 tokens: Some(tokens),
-                data_dir,
+                lexicon,
                 ..Default::default()
             };
         }
         VoiceKind::Kokoro => {
-            // The multi-language packs add lexicons and a dictionary folder.
-            let mut lexicons: Vec<String> = std::fs::read_dir(dir)
-                .map(|rd| {
-                    rd.flatten()
-                        .map(|e| e.path())
-                        .filter(|p| {
-                            p.file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|n| n.starts_with("lexicon") && n.ends_with(".txt"))
-                        })
-                        .map(path_string)
-                        .collect()
-                })
-                .unwrap_or_default();
-            lexicons.sort();
+            // The multi-language packs add a dictionary folder.
             let dict = dir.join("dict");
             model.kokoro = OfflineTtsKokoroModelConfig {
                 model: Some(crate::models::file(dir, "model.onnx")?),
                 voices: Some(crate::models::file(dir, "voices.bin")?),
                 tokens: Some(tokens),
-                data_dir,
                 dict_dir: dict.is_dir().then(|| path_string(dict)),
-                lexicon: (!lexicons.is_empty()).then(|| lexicons.join(",")),
+                lexicon,
                 ..Default::default()
             };
         }
@@ -230,10 +256,19 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("speechcraft_tts_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("root");
+        std::fs::write(root.join(LEXICON_EN), b"").expect("lexicon");
+        // A German Piper voice with its own lexicon can speak; one without cannot.
+        const DEFAULT_VOICE_DE: &str = "vits-piper-de_DE-thorsten-medium";
         fake(
             &root,
             DEFAULT_VOICE_DE,
-            &["tokens.txt", "de_DE-thorsten-medium.onnx"],
+            &["tokens.txt", "de_DE-thorsten-medium.onnx", "lexicon.txt"],
+        );
+        fake(
+            &root,
+            "vits-piper-de_DE-kerstin-low",
+            &["tokens.txt", "de_DE-kerstin-low.onnx"],
         );
         fake(
             &root,

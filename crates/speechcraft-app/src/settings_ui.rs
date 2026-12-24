@@ -253,30 +253,25 @@ impl SpeechCraftApp {
                         ui.horizontal(|ui| {
                             let installed = |id: &str| self.offline_voices.iter().any(|v| v == id);
                             let en = installed(speak::DEFAULT_VOICE_EN);
-                            let de = installed(speak::DEFAULT_VOICE_DE);
                             let busy = self.local_listener.is_downloading();
                             if en {
                                 ui.label("English installed");
                             } else if ui
-                                .add_enabled(!busy, egui::Button::new("Install English (65 MB)"))
+                                .add_enabled(!busy, egui::Button::new("Install English (71 MB)"))
                                 .clicked()
                             {
                                 self.local_listener
                                     .start_voice_download("voice-en", &mut self.status_msg);
                             }
-                            if de {
-                                ui.label("German installed");
-                            } else if ui
-                                .add_enabled(!busy, egui::Button::new("Install German (65 MB)"))
-                                .clicked()
-                            {
-                                self.local_listener
-                                    .start_voice_download("voice-de", &mut self.status_msg);
-                            }
                             if busy {
                                 ui.spinner();
                                 ui.label("downloading...");
                             }
+                            ui.label(
+                                egui::RichText::new("English only: no German lexicon exists yet")
+                                    .size(11.0)
+                                    .color(dim),
+                            );
                         });
                         ui.end_row();
                         ui.label("Live conversation:");

@@ -100,9 +100,9 @@ impl LocalListenerPanel {
         self.start_download(ids, status_msg);
     }
 
-    /// Downloads one offline voice: `voice-en` or `voice-de` (about 65 MB each).
+    /// Downloads the offline voice `voice-en` (about 65 MB) and its lexicon (6 MB).
     pub fn start_voice_download(&mut self, id: &'static str, status_msg: &mut String) {
-        self.start_download(vec![id], status_msg);
+        self.start_download(vec![id, "lexicon-en"], status_msg);
     }
 
     fn start_download(&mut self, ids: Vec<&'static str>, status_msg: &mut String) {
@@ -692,11 +692,12 @@ fn download_models_blocking(
             "tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
             true,
         ),
+        // The pronunciation lexicon the voice needs (sherpa-onnx 2.x has no phonemizer).
         (
-            "voice-de",
-            "vits-piper-de_DE-thorsten-medium/tokens.txt",
-            "tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2",
-            true,
+            "lexicon-en",
+            "lexicon-en-us.txt",
+            "tts-models/lexicon-en-us.txt",
+            false,
         ),
     ];
 
@@ -725,7 +726,11 @@ fn download_models_blocking(
         }
         if is_archive {
             on_progress(&format!("Extracting {id}..."));
-            let tar_status = Command::new("tar")
+            // Windows' own tar: a GNU tar earlier on PATH reads "C:" as a host name.
+            let system_tar = std::env::var_os("SystemRoot")
+                .map(|r| std::path::PathBuf::from(r).join("System32").join("tar.exe"))
+                .filter(|p| p.is_file());
+            let tar_status = Command::new(system_tar.unwrap_or_else(|| "tar".into()))
                 .args(["-xjf"])
                 .arg(&dest)
                 .arg("-C")

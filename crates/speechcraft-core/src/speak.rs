@@ -11,7 +11,7 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
 use speechcraft_dsp::player::{play_blocking, PlayReport};
-pub use speechcraft_local::tts::{DEFAULT_VOICE_DE, DEFAULT_VOICE_EN};
+pub use speechcraft_local::tts::DEFAULT_VOICE_EN;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -372,7 +372,7 @@ fn synthesize_local(req: &SpeakRequest, text: &str) -> Result<Speech, String> {
     let installed = local_voices();
     if installed.is_empty() {
         return Err(err(
-            "no offline voice is installed (run scripts\\fetch-models.ps1 -Only voice-en, or install one in the app under Settings)",
+            "no offline voice is installed (run scripts\\fetch-models.ps1 -Only voice-en, or install it in the app under Settings; a voice needs its lexicon file too)",
         ));
     }
     let saved = default_local_voice();

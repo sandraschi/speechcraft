@@ -13,13 +13,15 @@
 
     Offline voices (text to speech, not fetched unless asked for, about 65 MB each):
 
-    - voice-en  Piper en_US lessac medium       English
-    - voice-de  Piper de_DE thorsten medium     German
+    - voice-en  Piper en_US lessac medium       English, with lexicon-en-us.txt (6 MB)
+
+    sherpa-onnx 2.x has no built-in phonemizer, so a voice needs a pronunciation lexicon.
+    Upstream publishes an English one only; that is why there is no German voice here.
 
 .PARAMETER Only
-    Fetch just these: vad, kws, sensevoice, parakeet, voice-en, voice-de.
+    Fetch just these: vad, kws, sensevoice, parakeet, voice-en.
     The default is the four speech-to-text and wake-word models; voices are extra:
-    .\scripts\fetch-models.ps1 -Only voice-en,voice-de
+    .\scripts\fetch-models.ps1 -Only voice-en
 #>
 param([string[]]$Only = @('vad', 'kws', 'sensevoice', 'parakeet'))
 
@@ -33,13 +35,13 @@ $models = @(
     @{ id = 'kws'; check = 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt'; url = "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"; archive = $true },
     @{ id = 'sensevoice'; check = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\tokens.txt'; url = "$base/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"; archive = $true },
     @{ id = 'voice-en'; check = 'vits-piper-en_US-lessac-medium\tokens.txt'; url = "$base/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"; archive = $true },
-    @{ id = 'voice-de'; check = 'vits-piper-de_DE-thorsten-medium\tokens.txt'; url = "$base/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2"; archive = $true },
+    @{ id = 'voice-en'; check = 'lexicon-en-us.txt'; url = "$base/tts-models/lexicon-en-us.txt"; archive = $false },
     @{ id = 'parakeet'; check = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\tokens.txt'; url = "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"; archive = $true }
 )
 
 foreach ($m in $models | Where-Object { $Only -contains $_.id }) {
     if (Test-Path (Join-Path $root $m.check)) {
-        Write-Host "[skip] $($m.id) already present"
+        Write-Host "[skip] $($m.id) ($($m.check)) already present"
         continue
     }
     $file = Join-Path $root ([IO.Path]::GetFileName($m.url))
@@ -47,7 +49,10 @@ foreach ($m in $models | Where-Object { $Only -contains $_.id }) {
     Invoke-WebRequest -UseBasicParsing -Uri $m.url -OutFile $file -TimeoutSec 3600
     if ($m.archive) {
         Write-Host "[untar] $file"
-        tar -xjf $file -C $root
+        # Windows' own tar (bsdtar). A GNU tar earlier on PATH (Git Bash) reads "C:" as a host name.
+        $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
+        if (-not (Test-Path $tarExe)) { $tarExe = 'tar' }
+        & $tarExe -xjf $file -C $root
         if ($LASTEXITCODE -ne 0) { throw "tar failed for $file" }
         Remove-Item $file
     }
