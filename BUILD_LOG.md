@@ -1,0 +1,39 @@
+# Build log
+
+One entry per release build: what was built, what was checked on the exact files, what went wrong.
+Newest first. Started with 0.4.0; earlier builds were not logged here.
+
+## 0.4.0 - 2026-12-24
+
+- Commit `6530727`, tag `v0.4.0`, built on the maintainer's PC with `scripts\release.ps1`.
+- Gates (fmt, clippy with all features, 158 tests passed, 24 ignored) ran on `415b61f`; after that
+  only README, release notes and the manual changed, so the final build used `-SkipGates`.
+- The 22 ignored tests that need the local models were run: all pass.
+
+### Checked on the shipped files
+
+- `SHA256SUMS.txt` against the files, and against the digests GitHub shows after the upload.
+- `speechcraft-mcp.exe`: MCP handshake over stdio (initialize, tools/list with 24 tools, one
+  tools/call), `--smoke`, `clone` with a real recording (likeness 0.57), `transcribe`.
+- `speechcraft-0.4.0-setup.exe`: silent install into a test folder, installed exes identical to the
+  release files, Start Menu entry, app window started from the installed exe and looked at (welcome
+  screen), silent uninstall leaves no exe, Start Menu entry or registry key.
+
+### Not checked
+
+- A PC without developer tools, an upgrade over an installed 0.2.1, the `.mcpb` inside Claude
+  Desktop, the launcher zip inside the launcher, any Gemini or Fish Audio call.
+- The install buttons for the new models were seen, not clicked.
+
+### Problems found and fixed before the build
+
+- The new screens told people to run `scripts\fetch-models.ps1`, which the installer does not bring
+  along: the app now installs all models itself, and a test compares its list with the script.
+- The Local Listener form was cut off on the right and hid the microphone picker.
+- The generated PDF manual was an outline with a cut-off sentence and named the replaced 16-value
+  voiceprint: not shipped. The EPUB is built from the onboarding page, the help and the known gaps.
+
+### Note for the next release
+
+- `release.ps1 -Publish` builds again before it uploads. To ship exactly the files that were tested,
+  this release was tagged and uploaded with `git tag` and `gh release create` from `dist\`.
