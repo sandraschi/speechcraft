@@ -48,7 +48,8 @@ Timers over MCP: the server rings. Not verified by a second reviewer.
 ## Tier 2: makes the service better (days each)
 
 State on 2026-12-24: offline text-to-speech is built (`engine: local`, Dashboard and timeline
-work without a key once a voice is installed) but has not been run with a real voice; see
+work without a key once a voice is installed) and has spoken from the CLI with a real voice.
+English only (no German lexicon upstream); the app's buttons were not clicked; see
 `docs/gaps.md`.
 
 | Item | Why | Done when |

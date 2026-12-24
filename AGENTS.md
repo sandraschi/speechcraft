@@ -15,7 +15,8 @@
   templates and the voiceprints still are; the working wake word is in `speechcraft-local`.)
   (2026-12-24, later: the legacy wake templates and `speechcraft_configure_wake` are removed.
   Speech has two engines, Gemini and an offline sherpa-onnx voice in `speechcraft-local/src/tts.rs`;
-  the offline one has not been run with a real voice yet.)
+  the offline one is English only and needs `lexicon-en-us.txt` in the model root, because
+  sherpa-onnx 2.x has no built-in phonemizer.)
 - Fleet voice command bus router ingress: `http://127.0.0.1:10996/api/voice/intent`.
 - Wake words: `wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`.
 - Fleet-standard 7-locale multilingual i18n (`En`, `De`, `Fr`, `Es`, `Ja`, `Ko`, `Zh`).

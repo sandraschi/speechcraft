@@ -25,7 +25,9 @@ installer build.
 - Offline text-to-speech through sherpa-onnx (Piper or Kokoro voices): `engine: local` and `speed`
   in `speechcraft_speak`, `--say --engine local`, a speech engine choice and voice installer in
   Settings, and the Dashboard, Prosody and Timeline speak with it when no Gemini key is stored.
-  Not yet run with a real voice (none was downloaded).
+  Run with a real voice: the CLI speaks, the real-voice test passes. English only: sherpa-onnx
+  2.x needs a pronunciation lexicon next to the voice and upstream publishes an English one only.
+- Both model downloaders call Windows' own tar (a GNU tar first on PATH failed on `C:` paths).
 - The chosen speaker is used for all playback (speech, tones, timer rings, Gemini Live).
 - A timer set over MCP rings while the server runs.
 - Export measures the true peak (4x oversampled) and keeps it under -1 dBTP.

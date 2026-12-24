@@ -35,7 +35,7 @@ speechcraft-mcp --set-gemini-key      # paste the key, Enter; stored in Windows 
 
 Without a key the listener still works; it just cannot speak its greeting and replies.
 (Since 2026-12-24 an offline voice can speak instead: `.\scripts\fetch-models.ps1 -Only voice-en`,
-about 65 MB, then `speechcraft-mcp --say "hello" --engine local`. Not yet run with a real voice.)
+about 71 MB with its lexicon, then `speechcraft-mcp --say "hello" --engine local`. English only.)
 
 Optional Fish Audio key for the second live provider (`provider: "fish"`, Realtime1-Mini):
 

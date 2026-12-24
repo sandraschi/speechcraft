@@ -71,7 +71,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - Persisting `show_buttonbar` / `show_left_sidebar` / `show_chat_dock` layout flags into `settings.json`.
 - Done 2026-12-24: the Cockpit's simulated `VoiceBusManager` dispatch card now sends real requests to the bus.
 - A trained speaker model for the Voiceprint Vault, MP3/FLAC export. The full list is in `docs/gaps.md`.
-- Done 2026-12-24: choosing the playback device (Settings or Audio Cockpit) and offline text-to-speech (install a voice in Settings, then pick "Offline voice"; not yet run with a real voice, see `docs/gaps.md`).
+- Done 2026-12-24: choosing the playback device (Settings or Audio Cockpit) and offline text-to-speech (install the English voice in Settings, then pick "Offline voice"; English only, see `docs/gaps.md`).
 
 ## Other Crafts
 

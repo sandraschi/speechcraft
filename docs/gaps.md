@@ -24,7 +24,7 @@ The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 |---|---|
 | Fish Realtime in the Live tab | The provider picker is there and sends the right request. It has not been run against Fish Audio: no Fish key was available when it was written. |
 | Timers ("set timer 5 minutes") | Ring in the desktop app while it is open. Since 2026-12-24 a timer set through the MCP server rings on the speakers while that server process runs. Timers are not saved: a restart loses them. |
-| Offline voice (`engine: local`) | The code path is built and unit-tested with fake voice folders. It has not been run with a real Piper or Kokoro voice: none was downloaded when it was written. The prosody sliders do not shape it, only the rate does. |
+| Offline voice (`engine: local`) | English only. sherpa-onnx 2.x has no built-in phonemizer, a voice needs a pronunciation lexicon, and upstream publishes an English (US) one only: no German offline voice. Run for real on 2026-12-24 from the CLI and by test; the app's Speak buttons and the offline timeline export were not clicked. The prosody sliders do not shape it, only the rate does. |
 | Live "activity ribbon" in the Gemini Live tab | Replaced 2026-12-24 by a plain state line (not connected, connecting, listening, the model is speaking). There is no level meter in the Live tab. |
 | Legacy wake detector (`speechcraft_configure_wake`) | Removed 2026-12-24, code and tool. The working wake word is the Local Listener (sherpa-onnx). |
 | `SttProvider` / `TtsProvider` in `settings.json` | Removed 2026-12-24. Old files still load (a test covers it); the fields are ignored and not written back. |
