@@ -3,7 +3,7 @@
   "name": "speechcraft",
   "display_name": "SpeechCraft",
   "version": "__VERSION__",
-  "description": "SpeechCraft MCP server (24 tools): Gemini speech output, offline sherpa-onnx transcription, the fleet voice bus and the narration timeline.",
+  "description": "SpeechCraft MCP server (23 tools): speech output with Gemini or an offline voice, offline sherpa-onnx transcription, the fleet voice bus and the narration timeline.",
   "author": {
     "name": "Sandra Schipal",
     "url": "https://github.com/sandraschi"
@@ -29,7 +29,7 @@
   "tools": [
     {
       "name": "speechcraft_speak",
-      "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS (needs a Gemini key)."
+      "description": "Speak text aloud on this computer: Google Gemini 3.8 Flash TTS (needs a key) or an offline Piper or Kokoro voice (engine local, needs an installed voice)."
     },
     {
       "name": "speechcraft_stop_speaking",
@@ -37,7 +37,7 @@
     },
     {
       "name": "speechcraft_voices",
-      "description": "The 30 Gemini voices with gender and character, and where the key would come from (never the key)."
+      "description": "The 30 Gemini voices, the installed offline voices, the default engine, and where the Gemini key would come from (never the key)."
     },
     {
       "name": "speechcraft_transcribe",
@@ -82,10 +82,6 @@
     {
       "name": "speechcraft_export_wav",
       "description": "TEST TONE, NOT SPEECH: renders the test tone at -16 LUFS (ITU-R BS.1770) and returns its metrics. No file is written."
-    },
-    {
-      "name": "speechcraft_configure_wake",
-      "description": "LEGACY: settings of the old energy-template wake detector, which cannot recognise spoken words. The working wake word is `speechcraft-mcp listen`."
     },
     {
       "name": "speechcraft_verify_voiceprint",

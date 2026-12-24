@@ -11,8 +11,15 @@
     - SenseVoice int8 2024-07-17               Japanese, Chinese, Korean, Cantonese, English
     - Parakeet TDT 0.6B v3 int8                German, English and 23 other European languages
 
+    Offline voices (text to speech, not fetched unless asked for, about 65 MB each):
+
+    - voice-en  Piper en_US lessac medium       English
+    - voice-de  Piper de_DE thorsten medium     German
+
 .PARAMETER Only
-    Fetch just these: vad, kws, sensevoice, parakeet.
+    Fetch just these: vad, kws, sensevoice, parakeet, voice-en, voice-de.
+    The default is the four speech-to-text and wake-word models; voices are extra:
+    .\scripts\fetch-models.ps1 -Only voice-en,voice-de
 #>
 param([string[]]$Only = @('vad', 'kws', 'sensevoice', 'parakeet'))
 
@@ -25,6 +32,8 @@ $models = @(
     @{ id = 'vad'; check = 'silero_vad.onnx'; url = "$base/asr-models/silero_vad.onnx"; archive = $false },
     @{ id = 'kws'; check = 'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01\tokens.txt'; url = "$base/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2"; archive = $true },
     @{ id = 'sensevoice'; check = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17\tokens.txt'; url = "$base/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2"; archive = $true },
+    @{ id = 'voice-en'; check = 'vits-piper-en_US-lessac-medium\tokens.txt'; url = "$base/tts-models/vits-piper-en_US-lessac-medium.tar.bz2"; archive = $true },
+    @{ id = 'voice-de'; check = 'vits-piper-de_DE-thorsten-medium\tokens.txt'; url = "$base/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2"; archive = $true },
     @{ id = 'parakeet'; check = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8\tokens.txt'; url = "$base/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2"; archive = $true }
 )
 

@@ -436,6 +436,7 @@ fn speak_async(text: String) {
                 voice: None,
                 style: None,
                 model: None,
+                ..Default::default()
             };
             let _ = speaker().say(&req);
         });
