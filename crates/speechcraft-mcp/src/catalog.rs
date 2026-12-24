@@ -224,9 +224,16 @@ mod tests {
         }
         let all = names(&tools);
         for ro in READ_ONLY_TOOLS {
-            assert!(all.contains(*ro), "read-only list names a tool that does not exist: {ro}");
+            assert!(
+                all.contains(*ro),
+                "read-only list names a tool that does not exist: {ro}"
+            );
         }
-        assert_eq!(all.len(), tools.as_array().unwrap().len(), "duplicate tool name");
+        assert_eq!(
+            all.len(),
+            tools.as_array().unwrap().len(),
+            "duplicate tool name"
+        );
     }
 
     #[test]
@@ -235,7 +242,10 @@ mod tests {
             serde_json::from_str(include_str!("../../../mcpb/manifest.json")).unwrap();
         let listed = names(&manifest["tools"]);
         let served = names(&tools_list());
-        assert_eq!(listed, served, "mcpb/manifest.json and the tool catalog differ");
+        assert_eq!(
+            listed, served,
+            "mcpb/manifest.json and the tool catalog differ"
+        );
         let count = served.len().to_string();
         assert!(
             manifest["description"].as_str().unwrap().contains(&count),

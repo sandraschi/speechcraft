@@ -1,6 +1,6 @@
-//! SpeechCraft FastMCP Server & Control Protocol.
+//! SpeechCraft MCP server and voice service (hand-written JSON-RPC, no framework).
 //!
-//! Provides pure JSON-RPC (MCP 2026-07-28) over stdio and CLI control bus on Port 14132.
+//! MCP (2026-07-28, negotiated) over stdio; `--serve` runs the HTTP voice service on port 14132.
 //! Stdout is 100% pure JSON-RPC in MCP mode. All diagnostics go to stderr.
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
@@ -24,7 +24,10 @@ use catalog::tools_list;
 
 /// `speechcraft_transcribe`: one WAV file through a local model.
 fn transcribe_tool(args: &Value) -> Value {
-    let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty())
+    let Some(path) = args
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|p| !p.trim().is_empty())
     else {
         return json!({ "success": false, "error": "path is required" });
     };
@@ -32,7 +35,10 @@ fn transcribe_tool(args: &Value) -> Value {
     if !path.is_file() {
         return json!({ "success": false, "error": format!("no such file: {}", path.display()) });
     }
-    let engine_name = args.get("engine").and_then(Value::as_str).unwrap_or("parakeet");
+    let engine_name = args
+        .get("engine")
+        .and_then(Value::as_str)
+        .unwrap_or("parakeet");
     let engine = match local_cli::engine(engine_name) {
         Ok(e) => e,
         Err(e) => return json!({ "success": false, "error": e }),
@@ -824,7 +830,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             &json!({ "profile_id": "nobody", "samples": [0.1, 0.1, 0.1] }),
         );
         if vp["success"] != false {
-            return Err("speechcraft-mcp smoke failed: voiceprint verify accepted 3 samples".into());
+            return Err(
+                "speechcraft-mcp smoke failed: voiceprint verify accepted 3 samples".into(),
+            );
         }
 
         println!(
