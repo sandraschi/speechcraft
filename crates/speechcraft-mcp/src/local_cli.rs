@@ -55,7 +55,7 @@ pub struct ListenArgs {
     print_config: bool,
 }
 
-fn engine(name: &str) -> Result<Engine, String> {
+pub(crate) fn engine(name: &str) -> Result<Engine, String> {
     match name.to_lowercase().replace('-', "_").as_str() {
         "parakeet" => Ok(Engine::Parakeet),
         "sense_voice" | "sensevoice" => Ok(Engine::SenseVoice),

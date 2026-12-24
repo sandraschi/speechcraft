@@ -3,7 +3,7 @@
   "name": "speechcraft",
   "display_name": "SpeechCraft",
   "version": "__VERSION__",
-  "description": "SpeechCraft MCP server (12 tools).",
+  "description": "SpeechCraft MCP server (24 tools): Gemini speech output, offline sherpa-onnx transcription, the fleet voice bus and the narration timeline.",
   "author": {
     "name": "Sandra Schipal",
     "url": "https://github.com/sandraschi"
@@ -28,52 +28,100 @@
   },
   "tools": [
     {
+      "name": "speechcraft_speak",
+      "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS (needs a Gemini key)."
+    },
+    {
+      "name": "speechcraft_stop_speaking",
+      "description": "Stop what SpeechCraft is saying right now."
+    },
+    {
+      "name": "speechcraft_voices",
+      "description": "The 30 Gemini voices with gender and character, and where the key would come from (never the key)."
+    },
+    {
+      "name": "speechcraft_transcribe",
+      "description": "Transcribe a WAV file offline with a local sherpa-onnx model (Parakeet, SenseVoice or Cohere Transcribe)."
+    },
+    {
+      "name": "speechcraft_models",
+      "description": "Which local speech models are installed and the folder they live in."
+    },
+    {
       "name": "speechcraft_status",
-      "description": "Get SpeechCraft acoustic studio status, active wake word, sensitivity, and registered control port 14132"
+      "description": "Version, key sources (never the keys), installed local models, timeline and voiceprint counts."
     },
     {
       "name": "speechcraft_list_audio_devices",
-      "description": "List all host physical audio input devices (microphones, webcams, audio interfaces)"
-    },
-    {
-      "name": "speechcraft_configure_wake",
-      "description": "Configure wake word keyword (wakeywakey, hey_jarvis, alexa, hey_mycroft), sensitivity (0.0..1.0), and spoken greeting"
-    },
-    {
-      "name": "speechcraft_route_intent",
-      "description": "Route natural voice command to fleet agent command bus (fritz, codercraft, robotcraft, calibre, plexy)"
-    },
-    {
-      "name": "speechcraft_synthesize",
-      "description": "Synthesize vocal speech from text with prosody shaping and optional audio output playback"
-    },
-    {
-      "name": "speechcraft_export_wav",
-      "description": "Generate broadcast-mastered EBU R128 (-16.0 LUFS) WAV byte buffer metrics"
-    },
-    {
-      "name": "speechcraft_verify_voiceprint",
-      "description": "Biometrically authenticate acoustic samples against enrolled local voiceprint profiles"
-    },
-    {
-      "name": "speechcraft_list_voiceprints",
-      "description": "List enrolled biometric voiceprint profiles and 32-dim embedding telemetry"
-    },
-    {
-      "name": "speechcraft_timeline_manage",
-      "description": "Manage spoken literature audiobook timeline paragraphs (list or append)"
+      "description": "List this computer's audio input devices."
     },
     {
       "name": "speechcraft_list_output_devices",
-      "description": "List host speaker / audio output devices (CPAL). Empty means no OS output visible."
+      "description": "List this computer's audio output devices. Empty means the OS shows none."
     },
     {
-      "name": "speechcraft_get_settings",
-      "description": "Get persisted studio settings (audio, wake, bus router, STT/TTS providers, locale, theme) plus honesty notes about live vs simulated paths."
+      "name": "speechcraft_route_intent",
+      "description": "Send a command transcript to the fleet voice bus (127.0.0.1:10996) and return its real answer; fails when the bus is down, nothing is simulated."
     },
     {
       "name": "speechcraft_probe_router",
-      "description": "TCP-probe the fleet voice-bus router (default 127.0.0.1:10996). Returns live-router vs local-fallback-simulated mode."
+      "description": "TCP-probe the fleet voice-bus router. Returns mode 'live-router' or 'unreachable'."
+    },
+    {
+      "name": "speechcraft_timeline_manage",
+      "description": "The narration timeline (saved on disk, shared with the desktop app): list, add or remove paragraphs."
+    },
+    {
+      "name": "speechcraft_get_settings",
+      "description": "The saved studio settings and the file they are stored in."
+    },
+    {
+      "name": "speechcraft_synthesize",
+      "description": "TEST TONE, NOT SPEECH: a shaped tone that follows the prosody values. Use speechcraft_speak for words."
+    },
+    {
+      "name": "speechcraft_export_wav",
+      "description": "TEST TONE, NOT SPEECH: renders the test tone at -16 LUFS (ITU-R BS.1770) and returns its metrics. No file is written."
+    },
+    {
+      "name": "speechcraft_configure_wake",
+      "description": "LEGACY: settings of the old energy-template wake detector, which cannot recognise spoken words. The working wake word is `speechcraft-mcp listen`."
+    },
+    {
+      "name": "speechcraft_verify_voiceprint",
+      "description": "EXPERIMENTAL, NOT AUTHENTICATION: acoustic similarity against an enrolled profile. Not a trained speaker model."
+    },
+    {
+      "name": "speechcraft_list_voiceprints",
+      "description": "The voiceprint profiles the user enrolled (experimental acoustic similarity). Empty until someone enrolls."
+    },
+    {
+      "name": "speechcraft_skill_read",
+      "description": "Read bundled SpeechCraft skills (omit name to list them)."
+    },
+    {
+      "name": "speechcraft_llm_status",
+      "description": "Redacted Craft LLM config, key presence flags, provider probe and GPU/Ollama telemetry."
+    },
+    {
+      "name": "speechcraft_llm_list_models",
+      "description": "List live available models for a Craft LLM provider."
+    },
+    {
+      "name": "speechcraft_llm_select",
+      "description": "Persist provider and model to ~/.craft/ai_config.json."
+    },
+    {
+      "name": "speechcraft_llm_set_key",
+      "description": "Store an API key for a cloud or custom LLM provider (never echoed back)."
+    },
+    {
+      "name": "speechcraft_llm_evict",
+      "description": "Evict loaded Ollama models from GPU VRAM."
+    },
+    {
+      "name": "speechcraft_llm_test",
+      "description": "Probe the configured LLM provider and return reachability and available models."
     }
   ]
 }

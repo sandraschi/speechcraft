@@ -16,8 +16,62 @@ use std::io::{BufRead, Write};
 
 use speechcraft_mcp::serve;
 
+mod catalog;
 mod llm_tools;
 mod local_cli;
+
+use catalog::tools_list;
+
+/// `speechcraft_transcribe`: one WAV file through a local model.
+fn transcribe_tool(args: &Value) -> Value {
+    let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty())
+    else {
+        return json!({ "success": false, "error": "path is required" });
+    };
+    let path = std::path::PathBuf::from(path.trim().trim_matches('"'));
+    if !path.is_file() {
+        return json!({ "success": false, "error": format!("no such file: {}", path.display()) });
+    }
+    let engine_name = args.get("engine").and_then(Value::as_str).unwrap_or("parakeet");
+    let engine = match local_cli::engine(engine_name) {
+        Ok(e) => e,
+        Err(e) => return json!({ "success": false, "error": e }),
+    };
+    let root = speechcraft_local::models::model_root();
+    let started = std::time::Instant::now();
+    let transcriber = match speechcraft_local::stt::Transcriber::open(&root, engine, 4) {
+        Ok(t) => t,
+        Err(e) => {
+            return json!({
+                "success": false,
+                "error": format!("cannot open the {engine_name} model: {e}"),
+                "hint": "Install the models from the desktop app's Dashboard or run scripts\\fetch-models.ps1.",
+                "models": speechcraft_local::models::inventory(&root)
+            })
+        }
+    };
+    match transcriber.transcribe_file(&path) {
+        Ok(r) => json!({
+            "success": true,
+            "file": path,
+            "text": r.text,
+            "lang": r.lang,
+            "engine": r.engine,
+            "audio_seconds": r.seconds,
+            "elapsed_ms": started.elapsed().as_millis() as u64
+        }),
+        Err(e) => json!({ "success": false, "error": format!("transcription failed: {e}") }),
+    }
+}
+
+fn models_tool() -> Value {
+    let root = speechcraft_local::models::model_root();
+    json!({
+        "success": true,
+        "model_root": root,
+        "models": speechcraft_local::models::inventory(&root)
+    })
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -75,166 +129,6 @@ struct Args {
     set_fish_key: bool,
 }
 
-pub fn tools_list() -> Value {
-    let mut list = json!([
-        {
-            "name": "speechcraft_speak",
-            "description": "Speak text aloud on this computer with Google Gemini 3.8 Flash TTS. Returns when it has been spoken. Changes nothing but sound.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "text": { "type": "string", "description": "What to say, read verbatim." },
-                    "voice": { "type": "string", "description": "Gemini voice name (Orus, Charon, Kore...). Default Kore." },
-                    "style": { "type": "string", "description": "How to say it, e.g. 'deep, slow, dignified bass voice'. Not spoken." }
-                },
-                "required": ["text"]
-            }
-        },
-        {
-            "name": "speechcraft_stop_speaking",
-            "description": "Stop what SpeechCraft is saying right now.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "speechcraft_voices",
-            "description": "The 30 Gemini voices with gender and character, and where the key would come from (never the key).",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "speechcraft_status",
-            "description": "Get SpeechCraft acoustic studio status, active wake word, sensitivity, and registered control port 14132",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        },
-        {
-            "name": "speechcraft_list_audio_devices",
-            "description": "List all host physical audio input devices (microphones, webcams, audio interfaces)",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        },
-        {
-            "name": "speechcraft_configure_wake",
-            "description": "Configure wake word keyword (wakeywakey, hey_jarvis, alexa, hey_mycroft), sensitivity (0.0..1.0), and spoken greeting",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "keyword": { "type": "string", "description": "Wake word: wakeywakey, hey_jarvis, alexa, or hey_mycroft" },
-                    "sensitivity": { "type": "number", "description": "Detection sensitivity from 0.0 to 1.0 (default 0.5)" },
-                    "vad_threshold": { "type": "number", "description": "Voice activity energy threshold from 0.01 to 0.99" },
-                    "wake_greeting": { "type": "string", "description": "Spoken response greeting" },
-                    "sleep_keyword": { "type": "string", "description": "Sleep trigger keyword" }
-                }
-            }
-        },
-        {
-            "name": "speechcraft_route_intent",
-            "description": "Route natural voice command to fleet agent command bus (fritz, codercraft, robotcraft, calibre, plexy)",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "transcript": { "type": "string", "description": "Natural speech transcript to route" }
-                },
-                "required": ["transcript"]
-            }
-        },
-        {
-            "name": "speechcraft_synthesize",
-            "description": "Synthesize vocal speech from text with prosody shaping and optional audio output playback",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "text": { "type": "string", "description": "Text utterance to synthesize" },
-                    "voice_id": { "type": "string", "description": "Speaker archetype: VP-MISTRESS, VP-FRITZ, etc." },
-                    "pitch_semitones": { "type": "number", "description": "Pitch inflection (-12.0 to +12.0 semitones)" },
-                    "rate_multiplier": { "type": "number", "description": "Speech speed multiplier (0.5 to 2.0)" },
-                    "warmth": { "type": "number", "description": "Chest resonance (0.0 to 1.0)" },
-                    "breathiness": { "type": "number", "description": "Aspiration noise (0.0 to 1.0)" },
-                    "gravity": { "type": "number", "description": "Acoustic gravity authority (0.0 to 1.0)" },
-                    "play_audio": { "type": "boolean", "description": "Whether to play audio through host speakers (default: false)" }
-                },
-                "required": ["text"]
-            }
-        },
-        {
-            "name": "speechcraft_export_wav",
-            "description": "Generate broadcast-mastered EBU R128 (-16.0 LUFS) WAV byte buffer metrics",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "text": { "type": "string", "description": "Text utterance to master" },
-                    "voice_id": { "type": "string", "description": "Speaker archetype" }
-                },
-                "required": ["text"]
-            }
-        },
-        {
-            "name": "speechcraft_verify_voiceprint",
-            "description": "Biometrically authenticate acoustic samples against enrolled local voiceprint profiles",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "profile_id": { "type": "string", "description": "Enrolled profile ID (e.g. VP-MISTRESS, VP-FRITZ)" },
-                    "samples": { "type": "array", "items": { "type": "number" }, "description": "16kHz audio sample array" }
-                },
-                "required": ["profile_id"]
-            }
-        },
-        {
-            "name": "speechcraft_list_voiceprints",
-            "description": "List enrolled biometric voiceprint profiles and 32-dim embedding telemetry",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        },
-        {
-            "name": "speechcraft_timeline_manage",
-            "description": "Manage spoken literature audiobook timeline paragraphs (list or append)",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "description": "Action: 'list' or 'add'" },
-                    "text": { "type": "string", "description": "Paragraph text (when action is 'add')" },
-                    "speaker_id": { "type": "string", "description": "Speaker ID (when action is 'add')" }
-                },
-                "required": ["action"]
-            }
-        },
-        {
-            "name": "speechcraft_list_output_devices",
-            "description": "List host speaker / audio output devices (CPAL). Empty means no OS output visible.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        },
-        {
-            "name": "speechcraft_get_settings",
-            "description": "Get persisted studio settings (audio, wake, bus router, STT/TTS providers, locale, theme) plus honesty notes about live vs simulated paths.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        },
-        {
-            "name": "speechcraft_probe_router",
-            "description": "TCP-probe the fleet voice-bus router (default 127.0.0.1:10996). Returns live-router vs local-fallback-simulated mode.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {}
-            }
-        }
-    ]);
-    if let Some(arr) = list.as_array_mut() {
-        arr.extend(llm_tools::extra_tool_schemas());
-    }
-    list
-}
-
 pub fn call_tool(
     engine: &mut SpeechCraftEngine,
     store: &DatabaseStore,
@@ -263,7 +157,18 @@ pub fn call_tool(
             v["success"] = json!(true);
             v
         }
-        "speechcraft_status" => engine.dispatch(Command::Status, store),
+        "speechcraft_transcribe" => transcribe_tool(args),
+        "speechcraft_models" => models_tool(),
+        "speechcraft_status" => {
+            let mut status = engine.dispatch(Command::Status, store);
+            let root = speechcraft_local::models::model_root();
+            status["gemini_key"] = json!(speechcraft_core::speak::key_source());
+            status["fish_key"] = json!(speechcraft_core::speak::fish_key_source());
+            status["local_models"] = json!(speechcraft_local::models::inventory(&root));
+            status["http_service"] =
+                json!(format!("speechcraft-mcp --serve (127.0.0.1:{CONTROL_PORT}); this stdio server opens no port"));
+            status
+        }
         "speechcraft_list_audio_devices" => engine.dispatch(Command::ListAudioDevices, store),
         "speechcraft_configure_wake" => {
             let keyword = args
@@ -386,15 +291,20 @@ pub fn call_tool(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            let samples = args
-                .get("samples")
-                .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_f64().map(|f| f as f32))
-                        .collect()
-                })
-                .unwrap_or_else(|| vec![0.1f32; 1600]);
+            // No samples used to be replaced by a made-up constant buffer that then "matched".
+            let Some(samples) = args.get("samples").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_f64().map(|f| f as f32))
+                    .collect::<Vec<f32>>()
+            }) else {
+                return json!({ "success": false, "error": "samples are required (16 kHz mono)" });
+            };
+            if samples.len() < 8_000 {
+                return json!({
+                    "success": false,
+                    "error": format!("need at least 8000 samples (0.5 s at 16 kHz), got {}", samples.len())
+                });
+            }
             engine.dispatch(
                 Command::VerifyVoiceprint {
                     profile_id,
@@ -422,11 +332,24 @@ pub fn call_tool(
                     let speaker_id = args
                         .get("speaker_id")
                         .and_then(|v| v.as_str())
-                        .unwrap_or("fritz_sovereign")
+                        .unwrap_or(speechcraft_core::speak::DEFAULT_VOICE)
                         .to_string();
                     engine.dispatch(Command::AddTimelineItem { text, speaker_id }, store)
                 }
-                _ => engine.dispatch(Command::ListTimelineItems, store),
+                "remove" => match args.get("index").and_then(Value::as_u64) {
+                    Some(index) => engine.dispatch(
+                        Command::RemoveTimelineItem {
+                            index: index as usize,
+                        },
+                        store,
+                    ),
+                    None => json!({ "success": false, "error": "index is required for remove" }),
+                },
+                "list" => engine.dispatch(Command::ListTimelineItems, store),
+                other => json!({
+                    "success": false,
+                    "error": format!("unknown action '{other}': use list, add or remove")
+                }),
             }
         }
         unknown => {
@@ -733,7 +656,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let args = Args::parse();
     let store = DatabaseStore::open_in_memory()?;
-    let mut engine = SpeechCraftEngine::new();
+    // The smoke run must not depend on (or touch) what the user saved.
+    let mut engine = if args.smoke {
+        SpeechCraftEngine::new()
+    } else {
+        SpeechCraftEngine::load()
+    };
 
     if args.set_gemini_key {
         let mut line = String::new();
@@ -834,18 +762,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("speechcraft-mcp smoke failed: list audio devices tool".into());
         }
 
+        // No bus is assumed to run during a smoke test: a local timer exercises the
+        // route tool without the network, and an unreachable bus must be reported as such.
         let route_res = call_tool(
+            &mut engine,
+            &store,
+            "speechcraft_route_intent",
+            &json!({ "transcript": "set timer 2 minutes" }),
+        );
+        if route_res["handled_by"] != "local-timer" || route_res["success"] != true {
+            return Err("speechcraft-mcp smoke failed: route intent tool (timer)".into());
+        }
+        engine.voice_bus.config.router_url = "http://127.0.0.1:9/api/voice/intent".to_string();
+        let down = call_tool(
             &mut engine,
             &store,
             "speechcraft_route_intent",
             &json!({ "transcript": "robotcraft forward 10" }),
         );
-        let route_ok = route_res
-            .get("success")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        if !route_ok {
-            return Err("speechcraft-mcp smoke failed: route intent tool".into());
+        if down["success"] != false || down["handled_by"] != "unreachable" {
+            return Err("speechcraft-mcp smoke failed: an unreachable bus was not reported".into());
+        }
+        let models = call_tool(&mut engine, &store, "speechcraft_models", &json!({}));
+        if models["success"] != true {
+            return Err("speechcraft-mcp smoke failed: models tool".into());
         }
 
         let synth = call_tool(
@@ -876,15 +816,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("speechcraft-mcp smoke failed: wav export tool".into());
         }
 
+        // Three samples are not a voice: the tool must refuse, not "authenticate".
         let vp = call_tool(
             &mut engine,
             &store,
             "speechcraft_verify_voiceprint",
-            &json!({ "profile_id": "VP-MISTRESS", "samples": [0.1, 0.1, 0.1] }),
+            &json!({ "profile_id": "nobody", "samples": [0.1, 0.1, 0.1] }),
         );
-        let vp_ok = vp.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
-        if !vp_ok {
-            return Err("speechcraft-mcp smoke failed: voiceprint verify tool".into());
+        if vp["success"] != false {
+            return Err("speechcraft-mcp smoke failed: voiceprint verify accepted 3 samples".into());
         }
 
         println!(
