@@ -130,6 +130,7 @@ impl SpeechCraftApp {
             prosody_rx: None,
             vp_name: String::new(),
             vp_result: None,
+            clone: crate::clone_ui::ClonePanel::default(),
             settings_gemini_key: String::new(),
             settings_fish_key: String::new(),
             gemini_live: live_ui::GeminiLivePanel::default(),

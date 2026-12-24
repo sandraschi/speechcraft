@@ -159,6 +159,9 @@ impl SpeechCraftApp {
             });
         ui.add_space(10.0);
 
+        self.render_clone_card(ui);
+        ui.add_space(10.0);
+
         ui.heading(egui::RichText::new("Enrolled voices").color(palette.accent_a));
         if self.engine.voiceprints.is_empty() {
             ui.label(egui::RichText::new("None yet.").color(dim));

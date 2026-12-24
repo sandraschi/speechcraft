@@ -412,3 +412,58 @@ fn speaker_errors_by_length() {
         );
     }
 }
+
+/// A cloned voice must say the words (offline transcriber) and sound like the recording it
+/// was made from and not like another one (speaker model), also when the recording opens
+/// with room noise. The limits sit between what was measured on 2026-12-24: 0.45 to 0.67
+/// for a clone that worked, 0.03 to 0.28 for one spoiled by noise.
+#[test]
+#[ignore = "needs the voice cloning, speaker and Parakeet models"]
+fn a_cloned_voice_says_the_words_and_sounds_like_the_recording() {
+    use speechcraft_local::speaker::{cosine, SpeakerModel};
+    use speechcraft_local::tts::{add_clone, likeness, remove_clone, synthesize, voices};
+    let root = model_root();
+    let clip = |name: &str| {
+        let path = root
+            .join(speechcraft_local::tts::CLONE_DIR)
+            .join("test_wavs")
+            .join(name);
+        Wave::read(&path.to_string_lossy()).expect("test clip")
+    };
+    let wave = clip("bria.wav");
+    let french = clip("sample_fr_hibiki_crepes.wav");
+    let rate = wave.sample_rate();
+    let second = rate as usize;
+    let short = add_clone(&root, "selftest", rate, &wave.samples()[..second]);
+    assert!(short.is_err(), "one second was enough");
+    let mut noisy = french.samples()[..3 * second].to_vec();
+    noisy.extend_from_slice(&wave.samples()[..15 * second]);
+    let voice = add_clone(&root, "Self Test", rate, &noisy).expect("clone");
+    assert_eq!(voice.id, "clone-self-test");
+
+    let sentence = "The quick brown fox jumps over the lazy dog.";
+    let listed = voices(&root).iter().any(|v| v.id == voice.id);
+    let spoken = synthesize(&voice, sentence, 1.0, 0);
+    let score = likeness(&root, &voice);
+    // The recording goes away before anything can fail.
+    assert!(remove_clone(&root, &voice.id));
+    assert!(listed, "the new voice was not listed");
+
+    let spoken = spoken.expect("speech");
+    let made_rate = spoken.sample_rate as i32;
+    let stt = Transcriber::open(&root, Engine::Parakeet, 2).expect("transcriber");
+    let heard = stt.transcribe_at(made_rate, &spoken.samples).text;
+    assert_eq!(plain(&heard), plain(sentence));
+
+    let score = score.expect("likeness").expect("speaker model");
+    let model = SpeakerModel::open(&root, 2).expect("speaker model");
+    let made = model.embed(made_rate, &spoken.samples).expect("embedding");
+    let other = model.embed(french.sample_rate(), french.samples());
+    let other = cosine(&made, &other.expect("embedding"));
+    println!("like the recording {score:.2}, like another voice {other:.2}");
+    assert!(
+        score > 0.35,
+        "the clone does not sound like the recording: {score}"
+    );
+    assert!(other < 0.35, "the clone sounds like somebody else: {other}");
+}

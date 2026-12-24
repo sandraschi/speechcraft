@@ -10,6 +10,7 @@
 
 mod app_state;
 mod chat_dock;
+mod clone_ui;
 mod cockpit_ui;
 mod dashboard_ui;
 mod help_center;
@@ -178,6 +179,8 @@ pub struct SpeechCraftApp {
     // Voiceprint vault
     pub vp_name: String,
     pub vp_result: Option<String>,
+    /// The "Speak in a recorded voice" card of the vault screen.
+    pub clone: clone_ui::ClonePanel,
 
     // Settings Gemini key input (never persisted to JSON; stored in Windows Credential Manager)
     pub settings_gemini_key: String,

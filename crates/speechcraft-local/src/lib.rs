@@ -28,6 +28,8 @@ pub enum Error {
     Audio(PathBuf),
     #[error("wake phrase tokenizer: {0}")]
     Tokenizer(String),
+    #[error("{0}")]
+    Recording(String),
     #[error("no wake phrase given")]
     NoKeywords,
 }

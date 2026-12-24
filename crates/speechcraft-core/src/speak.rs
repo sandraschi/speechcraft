@@ -331,6 +331,48 @@ pub fn local_voices() -> Vec<speechcraft_local::tts::LocalVoice> {
     speechcraft_local::tts::voices(&speechcraft_local::models::model_root())
 }
 
+/// A voice made from a recording, and how much it sounds like it (see
+/// `speechcraft_local::tts::likeness`; `None` when the speaker model is not installed).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ClonedVoice {
+    pub id: String,
+    pub likeness: Option<f32>,
+}
+
+/// Whether the model for cloned voices is installed.
+#[must_use]
+pub fn can_clone() -> bool {
+    speechcraft_local::tts::can_clone(&speechcraft_local::models::model_root())
+}
+
+/// Whether a voice id names a cloned voice.
+#[must_use]
+pub fn is_clone(id: &str) -> bool {
+    id.starts_with(speechcraft_local::tts::CLONE_PREFIX)
+}
+
+/// Makes an offline voice from a WAV recording, says a sentence with it and measures the
+/// likeness. Takes some seconds. The same name replaces the earlier voice.
+pub fn clone_voice(name: &str, path: &std::path::Path) -> Result<ClonedVoice, String> {
+    use speechcraft_local::{models::model_root, sherpa_onnx::Wave, tts};
+    let wave = Wave::read(&path.to_string_lossy())
+        .ok_or_else(|| err(format!("cannot read {} as a WAV file", path.display())))?;
+    let root = model_root();
+    let voice = tts::add_clone(&root, name, wave.sample_rate(), wave.samples())
+        .map_err(|e| e.to_string())?;
+    let likeness = tts::likeness(&root, &voice).map_err(|e| e.to_string())?;
+    Ok(ClonedVoice {
+        id: voice.id,
+        likeness,
+    })
+}
+
+/// Deletes a cloned voice and its recording. False when there is none with this id.
+#[must_use]
+pub fn remove_cloned_voice(id: &str) -> bool {
+    speechcraft_local::tts::remove_clone(&speechcraft_local::models::model_root(), id)
+}
+
 /// Whether anything can speak right now: a Gemini key, or an installed offline voice.
 #[must_use]
 pub fn can_speak() -> bool {
@@ -398,6 +440,7 @@ fn synthesize_local(req: &SpeakRequest, text: &str) -> Result<Speech, String> {
         model: match chosen.kind {
             speechcraft_local::tts::VoiceKind::Piper => "piper",
             speechcraft_local::tts::VoiceKind::Kokoro => "kokoro",
+            speechcraft_local::tts::VoiceKind::Cloned => "pocket-tts",
         }
         .to_owned(),
         provider: "local",

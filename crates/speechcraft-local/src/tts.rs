@@ -8,11 +8,14 @@
 //! also needs a pronunciation lexicon: a `lexicon*.txt` in its own folder, or for English
 //! voices [`LEXICON_EN`] in the model root. Upstream publishes an English (US) lexicon only;
 //! a Piper voice of another language is not listed here because it could not speak.
+//!
+//! Pocket TTS ([`CLONE_DIR`], English, no lexicon) speaks in the voice of a recording. Each
+//! recording saved by [`add_clone`] is one more voice, named `clone-<name>`.
 
 use crate::{Error, Result};
 use sherpa_onnx::{
     GenerationConfig, OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig,
-    OfflineTtsModelConfig, OfflineTtsVitsModelConfig,
+    OfflineTtsModelConfig, OfflineTtsPocketModelConfig, OfflineTtsVitsModelConfig, Wave,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -22,12 +25,24 @@ pub const DEFAULT_VOICE_EN: &str = "vits-piper-en_US-lessac-medium";
 /// The English pronunciation lexicon in the model root, installed with the voice.
 pub const LEXICON_EN: &str = "lexicon-en-us.txt";
 
+/// The model that speaks with cloned voices (`scripts/fetch-models.ps1 -Only voice-clone`).
+pub const CLONE_DIR: &str = "sherpa-onnx-pocket-tts-int8-2026-01-26";
+/// Folder in the model root with one reference recording (`clone-<name>.wav`) per voice.
+pub const CLONES: &str = "cloned-voices";
+/// Start of every cloned voice id.
+pub const CLONE_PREFIX: &str = "clone-";
+/// Seconds of speech a recording needs, and the most that is kept of it.
+pub const CLONE_MIN_SECONDS: f32 = 3.0;
+pub const CLONE_MAX_SECONDS: f32 = 30.0;
+
 /// The model family of a voice folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceKind {
     Piper,
     Kokoro,
+    /// Pocket TTS speaking in the voice of a recording.
+    Cloned,
 }
 
 /// One installed offline voice.
@@ -40,6 +55,9 @@ pub struct LocalVoice {
     pub locale: String,
     #[serde(skip)]
     pub dir: PathBuf,
+    /// The recording a cloned voice sounds like.
+    #[serde(skip)]
+    pub reference: Option<PathBuf>,
 }
 
 /// Locale part of a Piper folder name: `vits-piper-de_DE-thorsten-medium` gives `de_DE`.
@@ -122,10 +140,166 @@ pub fn voices(root: &Path) -> Vec<LocalVoice> {
             id,
             kind,
             dir,
+            reference: None,
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
+    // Last, so "the first installed voice" stays an ordinary one.
+    out.extend(clones(root));
     out
+}
+
+/// Whether the model for cloned voices is under `root`.
+#[must_use]
+pub fn can_clone(root: &Path) -> bool {
+    root.join(CLONE_DIR).join("vocab.json").is_file()
+}
+
+fn clones(root: &Path) -> Vec<LocalVoice> {
+    if !can_clone(root) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(root.join(CLONES)) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    files.sort();
+    files
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+        .filter_map(|p| {
+            let id = p.file_stem()?.to_str()?.to_string();
+            id.starts_with(CLONE_PREFIX).then(|| LocalVoice {
+                id,
+                kind: VoiceKind::Cloned,
+                // Empty on purpose: a clone speaks English, but it is never picked as
+                // "the English voice" when nobody asked for it.
+                locale: String::new(),
+                dir: root.join(CLONE_DIR),
+                reference: Some(p),
+            })
+        })
+        .collect()
+}
+
+/// `clone-` and the name in lowercase letters, digits and dashes; `None` for an empty name.
+#[must_use]
+pub fn clone_id(name: &str) -> Option<String> {
+    let mut id = String::new();
+    for ch in name.trim().chars() {
+        if ch.is_alphanumeric() {
+            id.extend(ch.to_lowercase());
+        } else if !id.is_empty() && !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    let id = id.trim_end_matches('-');
+    (!id.is_empty()).then(|| format!("{CLONE_PREFIX}{id}"))
+}
+
+fn to_16k(rate: i32, samples: &[f32]) -> Result<Vec<f32>> {
+    if rate == crate::SAMPLE_RATE {
+        return Ok(samples.to_vec());
+    }
+    Ok(
+        sherpa_onnx::LinearResampler::create(rate, crate::SAMPLE_RATE)
+            .ok_or(Error::Create("resampler"))?
+            .resample(samples, true),
+    )
+}
+
+/// Index of the first sample with speech, less a short run-up; the end when there is none.
+fn speech_start(root: &Path, rate: i32, samples: &[f32]) -> Result<usize> {
+    let mut vad = crate::vad::Endpointer::open(root, 0.3, 30.0)?;
+    let step = crate::vad::WINDOW;
+    for (i, chunk) in to_16k(rate, samples)?.chunks(step).enumerate() {
+        vad.feed(chunk);
+        if vad.speaking() {
+            // The detector needs a quarter second of speech before it answers.
+            let seconds = (i * step) as f32 / crate::SAMPLE_RATE as f32 - 0.4;
+            return Ok(((seconds.max(0.0) * rate as f32) as usize).min(samples.len()));
+        }
+    }
+    Ok(samples.len())
+}
+
+/// How much a cloned voice sounds like its recording: it says a sentence, and the speaker
+/// model compares the two (cosine, 1 is identical). `None` without the speaker model.
+///
+/// Measured on 2026-12-24: clones of clear English recordings scored 0.45 to 0.67, and
+/// clones of a French speaker about 0.2, which is no likeness.
+pub fn likeness(root: &Path, voice: &LocalVoice) -> Result<Option<f32>> {
+    let Some(path) = &voice.reference else {
+        return Ok(None);
+    };
+    if !root.join(crate::speaker::SPEAKER_MODEL).is_file() {
+        return Ok(None);
+    }
+    let text = "The quick brown fox jumps over the lazy dog, and then it walks home along \
+                the river before dark.";
+    let spoken = synthesize(voice, text, 1.0, 0)?;
+    let recording =
+        Wave::read(&path.to_string_lossy()).ok_or_else(|| Error::Audio(path.clone()))?;
+    let model = crate::speaker::SpeakerModel::open(root, 2)?;
+    let made = model.embed(spoken.sample_rate as i32, &spoken.samples);
+    let from = model.embed(recording.sample_rate(), recording.samples());
+    Ok(made.zip(from).map(|(a, b)| crate::speaker::cosine(&a, &b)))
+}
+
+/// Saves a recording (mono, any rate) as a voice to speak with. The same name replaces the
+/// earlier recording.
+pub fn add_clone(root: &Path, name: &str, rate: i32, samples: &[f32]) -> Result<LocalVoice> {
+    if !can_clone(root) {
+        return Err(Error::MissingModel(root.join(CLONE_DIR)));
+    }
+    let id = clone_id(name).ok_or_else(|| Error::Recording("the voice needs a name".into()))?;
+    if rate < 8_000 {
+        return Err(Error::Recording(format!(
+            "the sample rate {rate} is too low"
+        )));
+    }
+    // The model copies what comes first: three seconds of room noise before the voice took
+    // the likeness of a good clone from about 0.55 to about 0.15.
+    let start = speech_start(root, rate, samples)?;
+    let samples = &samples[start..];
+    // Kept at its own rate: a 24 kHz recording brought down to 16 kHz lost its likeness too.
+    let kept = &samples[..samples
+        .len()
+        .min((CLONE_MAX_SECONDS * rate as f32) as usize)];
+    let at_16k = to_16k(rate, kept)?;
+    let speech = crate::speaker::speech_only(root, &at_16k)?;
+    let seconds = speech.len() as f32 / crate::SAMPLE_RATE as f32;
+    if seconds < CLONE_MIN_SECONDS {
+        return Err(Error::Recording(format!(
+            "the recording has {seconds:.1} s of speech, at least {CLONE_MIN_SECONDS:.0} s is needed"
+        )));
+    }
+    let dir = root.join(CLONES);
+    let path = dir.join(format!("{id}.wav"));
+    if std::fs::create_dir_all(&dir).is_err()
+        || !sherpa_onnx::write(&path.to_string_lossy(), kept, rate)
+    {
+        return Err(Error::Recording(format!(
+            "could not write {}",
+            path.display()
+        )));
+    }
+    Ok(LocalVoice {
+        id,
+        kind: VoiceKind::Cloned,
+        locale: String::new(),
+        dir: root.join(CLONE_DIR),
+        reference: Some(path),
+    })
+}
+
+/// Deletes the recording behind a cloned voice. False when there is no such voice.
+pub fn remove_clone(root: &Path, id: &str) -> bool {
+    clones(root)
+        .iter()
+        .find(|v| v.id == id)
+        .and_then(|v| v.reference.as_ref())
+        .is_some_and(|p| std::fs::remove_file(p).is_ok())
 }
 
 /// Chooses a voice: the one asked for (exact id, or the id contains the text, any case),
@@ -152,6 +326,26 @@ fn path_string(p: PathBuf) -> String {
 
 fn config_for(voice: &LocalVoice, threads: i32) -> Result<OfflineTtsConfig> {
     let dir = &voice.dir;
+    if voice.kind == VoiceKind::Cloned {
+        let part = |name: &str| crate::models::file(dir, name).map(Some);
+        return Ok(OfflineTtsConfig {
+            model: OfflineTtsModelConfig {
+                num_threads: threads.max(1),
+                pocket: OfflineTtsPocketModelConfig {
+                    lm_flow: part("lm_flow.int8.onnx")?,
+                    lm_main: part("lm_main.int8.onnx")?,
+                    encoder: part("encoder.onnx")?,
+                    decoder: part("decoder.int8.onnx")?,
+                    text_conditioner: part("text_conditioner.onnx")?,
+                    vocab_json: part("vocab.json")?,
+                    token_scores_json: part("token_scores.json")?,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+    }
     let tokens = crate::models::file(dir, "tokens.txt")?;
     let lexicons: Vec<String> = lexicons_for(dir, &voice.id)
         .into_iter()
@@ -187,6 +381,8 @@ fn config_for(voice: &LocalVoice, threads: i32) -> Result<OfflineTtsConfig> {
                 ..Default::default()
             };
         }
+        // Returned above.
+        VoiceKind::Cloned => {}
     }
     Ok(OfflineTtsConfig {
         model,
@@ -223,7 +419,15 @@ pub fn synthesize(voice: &LocalVoice, text: &str, speed: f32, speaker: i32) -> R
         return Err(Error::Create("offline voice"));
     };
     let speakers = tts.num_speakers();
+    let reference = match &voice.reference {
+        Some(path) => {
+            Some(Wave::read(&path.to_string_lossy()).ok_or_else(|| Error::Audio(path.clone()))?)
+        }
+        None => None,
+    };
     let gen = GenerationConfig {
+        reference_sample_rate: reference.as_ref().map_or(0, Wave::sample_rate),
+        reference_audio: reference.map(|w| w.samples().to_vec()),
         speed: speed.clamp(0.5, 2.0),
         sid: speaker.clamp(0, (speakers - 1).max(0)),
         ..Default::default()
@@ -309,6 +513,24 @@ mod tests {
         );
         assert!(pick(&found, Some("klingon")).is_none());
         assert!(pick(&[], None).is_none());
+
+        // A cloned voice needs the clone model, is found by name, and is never the default.
+        std::fs::create_dir_all(root.join(CLONES)).expect("clones");
+        std::fs::write(root.join(CLONES).join("clone-anna.wav"), b"").expect("clone");
+        assert!(pick(&voices(&root), Some("clone-anna")).is_none());
+        fake(&root, CLONE_DIR, &["vocab.json"]);
+        let found = voices(&root);
+        assert_eq!(
+            pick(&found, Some("Anna")).map(|v| v.kind),
+            Some(VoiceKind::Cloned)
+        );
+        assert_eq!(
+            pick(&found, None).map(|v| v.id.as_str()),
+            Some(DEFAULT_VOICE_EN)
+        );
+        assert!(remove_clone(&root, "clone-anna"));
+        assert!(!remove_clone(&root, "clone-anna"));
+        assert!(!remove_clone(&root, "../clone-anna"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
