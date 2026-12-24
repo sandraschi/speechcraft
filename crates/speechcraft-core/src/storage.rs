@@ -108,8 +108,10 @@ mod tests {
     fn json_round_trip_creates_the_folder_and_leaves_no_temp_file() -> Result<(), String> {
         let dir = std::env::temp_dir().join(format!("speechcraft-storage-{}", std::process::id()));
         let path = dir.join("nested").join("settings.json");
-        let mut s = SpeechCraftSettings::default();
-        s.locale_code = "de".into();
+        let s = SpeechCraftSettings {
+            locale_code: "de".into(),
+            ..SpeechCraftSettings::default()
+        };
         write_json(&path, &s)?;
         let back: SpeechCraftSettings = read_json(&path).ok_or("not readable")?;
         assert_eq!(back.locale_code, "de");

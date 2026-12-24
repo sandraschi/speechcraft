@@ -172,7 +172,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::Help, AppLocale::Zh) => "帮助与文档",
 
         // Studio Screens
-        (I18nKey::Cockpit, AppLocale::En) => "Ambient Voice Cockpit",
+        (I18nKey::Cockpit, AppLocale::En) => "Audio Cockpit",
         (I18nKey::Cockpit, AppLocale::De) => "Ambientes Sprach-Cockpit",
         (I18nKey::Cockpit, AppLocale::Fr) => "Cockpit vocal ambiant",
         (I18nKey::Cockpit, AppLocale::Es) => "Cabina de voz ambiental",
@@ -180,7 +180,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::Cockpit, AppLocale::Ko) => "앰비언트 음성 조종석",
         (I18nKey::Cockpit, AppLocale::Zh) => "实时环境拾音座舱",
 
-        (I18nKey::ProsodySculptor, AppLocale::En) => "Prosody & Phoneme Sculptor",
+        (I18nKey::ProsodySculptor, AppLocale::En) => "Prosody Sculptor",
         (I18nKey::ProsodySculptor, AppLocale::De) => "Prosodie & Phonem-Skulpteur",
         (I18nKey::ProsodySculptor, AppLocale::Fr) => "Sculpteur de prosodie et phonèmes",
         (I18nKey::ProsodySculptor, AppLocale::Es) => "Escultor de prosodia y fonemas",
@@ -188,7 +188,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::ProsodySculptor, AppLocale::Ko) => "운율 및 음소 조각기",
         (I18nKey::ProsodySculptor, AppLocale::Zh) => "韵律起伏与音素雕刻台",
 
-        (I18nKey::SpokenTimeline, AppLocale::En) => "Spoken Literature Timeline",
+        (I18nKey::SpokenTimeline, AppLocale::En) => "Spoken Timeline",
         (I18nKey::SpokenTimeline, AppLocale::De) => "Gesprochene Literatur-Zeitleiste",
         (I18nKey::SpokenTimeline, AppLocale::Fr) => "Chronologie de littérature parlée",
         (I18nKey::SpokenTimeline, AppLocale::Es) => "Línea de tiempo de literatura hablada",
@@ -196,8 +196,8 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::SpokenTimeline, AppLocale::Ko) => "음성 문학 타임라인",
         (I18nKey::SpokenTimeline, AppLocale::Zh) => "多幕长篇有声书工程轨",
 
-        (I18nKey::VoiceprintVault, AppLocale::En) => "Voiceprint Biometric Vault",
-        (I18nKey::VoiceprintVault, AppLocale::De) => "Stimmabdruck-Biometrie-Tresor",
+        (I18nKey::VoiceprintVault, AppLocale::En) => "Voiceprint Vault",
+        (I18nKey::VoiceprintVault, AppLocale::De) => "Stimmabdruck-Tresor",
         (I18nKey::VoiceprintVault, AppLocale::Fr) => "Coffre-fort biométrique vocal",
         (I18nKey::VoiceprintVault, AppLocale::Es) => "Bóveda biométrica de voz",
         (I18nKey::VoiceprintVault, AppLocale::Ja) => "声紋バイオメトリック・金庫",
@@ -245,7 +245,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::Dormant, AppLocale::Ko) => "비활성 / 음소거",
         (I18nKey::Dormant, AppLocale::Zh) => "静音休眠",
 
-        (I18nKey::StartListening, AppLocale::En) => "Start Wake Listener",
+        (I18nKey::StartListening, AppLocale::En) => "Start Listening",
         (I18nKey::StartListening, AppLocale::De) => "Aktivierungs-Lauscher starten",
         (I18nKey::StartListening, AppLocale::Fr) => "Démarrer l'écoute d'activation",
         (I18nKey::StartListening, AppLocale::Es) => "Iniciar escucha de activación",
@@ -253,7 +253,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::StartListening, AppLocale::Ko) => "리스너 시작",
         (I18nKey::StartListening, AppLocale::Zh) => "启动唤醒监听",
 
-        (I18nKey::StopListening, AppLocale::En) => "Stop Wake Listener",
+        (I18nKey::StopListening, AppLocale::En) => "Stop Listening",
         (I18nKey::StopListening, AppLocale::De) => "Aktivierungs-Lauscher stoppen",
         (I18nKey::StopListening, AppLocale::Fr) => "Arrêter l'écoute d'activation",
         (I18nKey::StopListening, AppLocale::Es) => "Detener escucha de activación",
@@ -262,7 +262,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::StopListening, AppLocale::Zh) => "停止唤醒监听",
 
         // Actions & Tools
-        (I18nKey::SpeakText, AppLocale::En) => "Synthesize Voice (TTS)",
+        (I18nKey::SpeakText, AppLocale::En) => "Speak with Gemini",
         (I18nKey::SpeakText, AppLocale::De) => "Sprache synthetisieren (TTS)",
         (I18nKey::SpeakText, AppLocale::Fr) => "Synthétiser la voix (TTS)",
         (I18nKey::SpeakText, AppLocale::Es) => "Sintetizar voz (TTS)",
@@ -278,7 +278,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::TranscribeAudio, AppLocale::Ko) => "음성 전사 (STT)",
         (I18nKey::TranscribeAudio, AppLocale::Zh) => "语音识别转录 (STT)",
 
-        (I18nKey::ExportBroadcastMaster, AppLocale::En) => "Export Broadcast Master (-16 LUFS)",
+        (I18nKey::ExportBroadcastMaster, AppLocale::En) => "Export WAV (-16 LUFS)",
         (I18nKey::ExportBroadcastMaster, AppLocale::De) => {
             "Broadcast-Master exportieren (-16 LUFS)"
         }
@@ -299,7 +299,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::SetTimer, AppLocale::Zh) => "设定语音报时定时器",
 
         // Hardware & Voice Bus Controls
-        (I18nKey::HardwareIngress, AppLocale::En) => "Hardware Audio Ingress & Microphone Stream",
+        (I18nKey::HardwareIngress, AppLocale::En) => "Microphone",
         (I18nKey::HardwareIngress, AppLocale::De) => "Hardware-Audio-Eingang & Mikrofon-Stream",
         (I18nKey::HardwareIngress, AppLocale::Fr) => "Entrée audio matérielle & flux microphone",
         (I18nKey::HardwareIngress, AppLocale::Es) => {
@@ -317,31 +317,31 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::InputDevice, AppLocale::Ko) => "입력 장치",
         (I18nKey::InputDevice, AppLocale::Zh) => "音频输入设备",
 
-        (I18nKey::StartMic, AppLocale::En) => "🎙️ Start Continuous Mic",
-        (I18nKey::StartMic, AppLocale::De) => "🎙️ Mikrofon-Aufnahme starten",
-        (I18nKey::StartMic, AppLocale::Fr) => "🎙️ Démarrer l'écoute micro",
-        (I18nKey::StartMic, AppLocale::Es) => "🎙️ Iniciar captura de micrófono",
-        (I18nKey::StartMic, AppLocale::Ja) => "🎙️ マイク入力を開始",
-        (I18nKey::StartMic, AppLocale::Ko) => "🎙️ 마이크 스트림 시작",
-        (I18nKey::StartMic, AppLocale::Zh) => "🎙️ 启动麦克风持续拾音",
+        (I18nKey::StartMic, AppLocale::En) => "Start Mic",
+        (I18nKey::StartMic, AppLocale::De) => "Mikrofon-Aufnahme starten",
+        (I18nKey::StartMic, AppLocale::Fr) => "Démarrer l'écoute micro",
+        (I18nKey::StartMic, AppLocale::Es) => "Iniciar captura de micrófono",
+        (I18nKey::StartMic, AppLocale::Ja) => "マイク入力を開始",
+        (I18nKey::StartMic, AppLocale::Ko) => "마이크 스트림 시작",
+        (I18nKey::StartMic, AppLocale::Zh) => "启动麦克风持续拾音",
 
-        (I18nKey::StopMic, AppLocale::En) => "⏹️ Stop Microphone",
-        (I18nKey::StopMic, AppLocale::De) => "⏹️ Mikrofon stoppen",
-        (I18nKey::StopMic, AppLocale::Fr) => "⏹️ Arrêter le microphone",
-        (I18nKey::StopMic, AppLocale::Es) => "⏹️ Detener micrófono",
-        (I18nKey::StopMic, AppLocale::Ja) => "⏹️ マイクを停止",
-        (I18nKey::StopMic, AppLocale::Ko) => "⏹️ 마이크 중지",
-        (I18nKey::StopMic, AppLocale::Zh) => "⏹️ 停止麦克风",
+        (I18nKey::StopMic, AppLocale::En) => "Stop Mic",
+        (I18nKey::StopMic, AppLocale::De) => "Mikrofon stoppen",
+        (I18nKey::StopMic, AppLocale::Fr) => "Arrêter le microphone",
+        (I18nKey::StopMic, AppLocale::Es) => "Detener micrófono",
+        (I18nKey::StopMic, AppLocale::Ja) => "マイクを停止",
+        (I18nKey::StopMic, AppLocale::Ko) => "마이크 중지",
+        (I18nKey::StopMic, AppLocale::Zh) => "停止麦克风",
 
-        (I18nKey::Refresh, AppLocale::En) => "🔄 Refresh Devices",
-        (I18nKey::Refresh, AppLocale::De) => "🔄 Geräte aktualisieren",
-        (I18nKey::Refresh, AppLocale::Fr) => "🔄 Rafraîchir les périphériques",
-        (I18nKey::Refresh, AppLocale::Es) => "🔄 Actualizar dispositivos",
-        (I18nKey::Refresh, AppLocale::Ja) => "🔄 デバイス再検出",
-        (I18nKey::Refresh, AppLocale::Ko) => "🔄 장치 새로고침",
-        (I18nKey::Refresh, AppLocale::Zh) => "🔄 刷新设备列表",
+        (I18nKey::Refresh, AppLocale::En) => "Refresh",
+        (I18nKey::Refresh, AppLocale::De) => "Geräte aktualisieren",
+        (I18nKey::Refresh, AppLocale::Fr) => "Rafraîchir les périphériques",
+        (I18nKey::Refresh, AppLocale::Es) => "Actualizar dispositivos",
+        (I18nKey::Refresh, AppLocale::Ja) => "デバイス再検出",
+        (I18nKey::Refresh, AppLocale::Ko) => "장치 새로고침",
+        (I18nKey::Refresh, AppLocale::Zh) => "刷新设备列表",
 
-        (I18nKey::VoiceCommandBusTitle, AppLocale::En) => "Voice Command Bus (Router: 10996)",
+        (I18nKey::VoiceCommandBusTitle, AppLocale::En) => "Fleet voice bus",
         (I18nKey::VoiceCommandBusTitle, AppLocale::De) => "Sprachbefehl-Bus (Router: 10996)",
         (I18nKey::VoiceCommandBusTitle, AppLocale::Fr) => {
             "Bus de commandes vocales (Routeur: 10996)"
@@ -353,13 +353,13 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::VoiceCommandBusTitle, AppLocale::Ko) => "음성 명령 버스 (라우터: 10996)",
         (I18nKey::VoiceCommandBusTitle, AppLocale::Zh) => "语音指令总线 (路由: 10996)",
 
-        (I18nKey::DispatchToFleet, AppLocale::En) => "🚀 Dispatch to Fleet Agent",
-        (I18nKey::DispatchToFleet, AppLocale::De) => "🚀 An Flotten-Agent senden",
-        (I18nKey::DispatchToFleet, AppLocale::Fr) => "🚀 Transmettre à l'agent de flotte",
-        (I18nKey::DispatchToFleet, AppLocale::Es) => "🚀 Despachar a agente de flota",
-        (I18nKey::DispatchToFleet, AppLocale::Ja) => "🚀 フリートエージェントへ送信",
-        (I18nKey::DispatchToFleet, AppLocale::Ko) => "🚀 함대 에이전트로 전송",
-        (I18nKey::DispatchToFleet, AppLocale::Zh) => "🚀 发送至舰队智能体",
+        (I18nKey::DispatchToFleet, AppLocale::En) => "Send",
+        (I18nKey::DispatchToFleet, AppLocale::De) => "An Flotten-Agent senden",
+        (I18nKey::DispatchToFleet, AppLocale::Fr) => "Transmettre à l'agent de flotte",
+        (I18nKey::DispatchToFleet, AppLocale::Es) => "Despachar a agente de flota",
+        (I18nKey::DispatchToFleet, AppLocale::Ja) => "フリートエージェントへ送信",
+        (I18nKey::DispatchToFleet, AppLocale::Ko) => "함대 에이전트로 전송",
+        (I18nKey::DispatchToFleet, AppLocale::Zh) => "发送至舰队智能体",
 
         (I18nKey::ZoomLabel, AppLocale::En) => "Zoom",
         (I18nKey::ZoomLabel, AppLocale::De) => "Zoom",
@@ -386,7 +386,7 @@ pub fn t(key: I18nKey, locale: AppLocale) -> &'static str {
         (I18nKey::Guest, AppLocale::Ko) => "게스트 / 데모 모드",
         (I18nKey::Guest, AppLocale::Zh) => "访客演示模式",
 
-        (I18nKey::StatusReady, AppLocale::En) => "SpeechCraft Acoustic Studio Ready (Port 14132)",
+        (I18nKey::StatusReady, AppLocale::En) => "SpeechCraft ready",
         (I18nKey::StatusReady, AppLocale::De) => "SpeechCraft Akustik-Studio bereit (Port 14132)",
         (I18nKey::StatusReady, AppLocale::Fr) => "Studio acoustique SpeechCraft prêt (Port 14132)",
         (I18nKey::StatusReady, AppLocale::Es) => {

@@ -528,7 +528,9 @@ impl SpeechCraftEngine {
                         self.renumber_timeline();
                         json!({ "success": true, "index": t, "save_error": self.save_timeline() })
                     }
-                    _ => json!({ "success": false, "error": "cannot move past the end of the timeline" }),
+                    _ => {
+                        json!({ "success": false, "error": "cannot move past the end of the timeline" })
+                    }
                 }
             }
             Command::ListVoiceprints => {

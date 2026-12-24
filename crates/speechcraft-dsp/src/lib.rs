@@ -406,7 +406,10 @@ mod tests {
         assert_eq!(loudest(&high), 38);
         // A pure tone must not light the far end of the display.
         assert!(low[40] < 0.2 && high[5] < 0.2, "{} {}", low[40], high[5]);
-        assert!(spec.compute_spectrum(&[0.0; 2048]).iter().all(|&v| v == 0.0));
+        assert!(spec
+            .compute_spectrum(&[0.0; 2048])
+            .iter()
+            .all(|&v| v == 0.0));
         assert_eq!(spec.compute_spectrum(&[]).len(), 48);
     }
 
@@ -418,7 +421,11 @@ mod tests {
             .map(|i| 0.1 * (2.0 * std::f32::consts::PI * 997.0 * i as f32 / 16_000.0).sin())
             .collect();
         let m = meter.calculate_lufs(&samples);
-        assert!((m.integrated_lufs + 23.0).abs() < 0.2, "{}", m.integrated_lufs);
+        assert!(
+            (m.integrated_lufs + 23.0).abs() < 0.2,
+            "{}",
+            m.integrated_lufs
+        );
         assert!((m.peak_db + 20.0).abs() < 0.1);
         assert_eq!(meter.calculate_lufs(&[]).integrated_lufs, -70.0);
     }

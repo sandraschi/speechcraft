@@ -103,7 +103,7 @@ impl VoiceBusManager {
                 target_epoch_sec: intent.timestamp_epoch.saturating_add(secs),
                 is_triggered: false,
             });
-            let reply = if secs % 60 == 0 {
+            let reply = if secs.is_multiple_of(60) {
                 format!("Timer set for {} minutes.", secs / 60)
             } else {
                 format!("Timer set for {secs} seconds.")

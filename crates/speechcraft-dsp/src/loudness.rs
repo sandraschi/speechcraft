@@ -230,18 +230,24 @@ mod tests {
         let rate = 24_000;
         let mut clip = sine(997.0, 0.25, rate, 2.0);
         let speech_only = integrated_lufs(&clip, rate);
-        clip.extend(std::iter::repeat(0.0).take(rate as usize * 4));
+        clip.extend(std::iter::repeat_n(0.0, rate as usize * 4));
         let with_pause = integrated_lufs(&clip, rate);
         // Ungated, four seconds of silence after two of tone would cost 4.8 dB. Gated,
         // only the three blocks that straddle the edge count (about 0.35 dB).
-        assert!((speech_only - with_pause).abs() < 0.5, "{speech_only} vs {with_pause}");
+        assert!(
+            (speech_only - with_pause).abs() < 0.5,
+            "{speech_only} vs {with_pause}"
+        );
     }
 
     #[test]
     fn silence_and_short_clips_report_the_floor() {
         assert_eq!(integrated_lufs(&[], 16_000), SILENCE_LUFS);
         assert_eq!(integrated_lufs(&vec![0.0; 48_000], 16_000), SILENCE_LUFS);
-        assert_eq!(integrated_lufs(&sine(997.0, 0.5, 16_000, 0.1), 16_000), SILENCE_LUFS);
+        assert_eq!(
+            integrated_lufs(&sine(997.0, 0.5, 16_000, 0.1), 16_000),
+            SILENCE_LUFS
+        );
         assert_eq!(integrated_lufs(&[0.1; 100], 0), SILENCE_LUFS);
     }
 

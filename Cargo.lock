@@ -1286,19 +1286,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
-name = "databasecraft-core"
-version = "0.8.0"
-dependencies = [
- "chrono",
- "craft-i18n",
- "databasecraft-store",
- "serde",
- "serde_json",
- "tokio",
- "ureq 3.6.0",
-]
-
-[[package]]
 name = "databasecraft-store"
 version = "0.8.0"
 dependencies = [
@@ -4411,7 +4398,6 @@ dependencies = [
  "clap",
  "craft-ai-core 0.1.0",
  "craft-biz-ui",
- "databasecraft-core",
  "databasecraft-store",
  "eframe",
  "egui",
@@ -4429,7 +4415,6 @@ version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
- "databasecraft-core",
  "databasecraft-store",
  "keyring",
  "rustls",
@@ -4447,12 +4432,9 @@ dependencies = [
 name = "speechcraft-dsp"
 version = "0.3.0"
 dependencies = [
- "chrono",
  "cpal",
  "serde",
- "serde_json",
  "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
