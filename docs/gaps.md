@@ -9,7 +9,7 @@ The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 | Gap | What happens today |
 |---|---|
 | Offline text-to-speech | Built 2026-12-24 (Piper or Kokoro through sherpa-onnx, `engine: local`), see "Partly built". Before that: none, speaking text needed Google Gemini 3.8 Flash TTS and a key. The offline "test tone" is a tone, not a voice. |
-| Speaker verification | The Voiceprint Vault compares 32 loudness and zero-crossing values. It is not a trained speaker model and must not gate anything. A real one needs a speaker-embedding model (sherpa-onnx ships several). |
+| Speaker verification | Closed 2026-12-24: the Voiceprint Vault, the MCP tool and the listener use a trained speaker model instead of 32 loudness and zero-crossing values. Measured on 9 to 13 clean test voices only; enrolling through the microphone and noisy rooms are not measured. It must not gate anything: a recording of the person matches too. The listener reads enrolled voices when it starts, and commands under 1 s name nobody. |
 | Choosing the playback device | Closed 2026-12-24: the picked speaker is used for all playback. Not yet checked by ear with two outputs. |
 | Per-paragraph prosody in the timeline | One style line applies to the whole timeline. Each paragraph keeps its own voice only. |
 | Audio import, trimming, crossfades | The timeline is text in, one WAV out. It is not an audio editor. |

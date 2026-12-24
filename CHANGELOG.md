@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased - tier 2, speaker identification (2026-12-24)
+
+Not released.
+
+### Changed
+- **The Voiceprint Vault uses a trained speaker model** (WeSpeaker CAM++ through sherpa-onnx)
+  instead of 32 loudness and zero-crossing values, which are removed. Voices enrolled before must
+  be enrolled again; the app and the MCP tool say so. `speechcraft_verify_voiceprint` needs 1 s of
+  speech (was 0.5 s of anything) and `speechcraft_list_voiceprints` no longer returns the vectors.
+- Only speech is enrolled and compared. While measuring, a clip whose first 3 s are room noise
+  passed the old silence check and would have been enrolled as a person.
+
+### Added
+- The listener names the speaker: a command from an enrolled voice goes to the bus with that name
+  in `speaker`; for anybody else the configured name stays.
+- `scripts\fetch-models.ps1 -Only speaker` (29 MB), also `stream-en`, `stream-de`, `voice-clone`.
+- The health report lists the speaker model.
+
+### Checked
+- Measured on the installed models' own clean test clips: halves of 13 clips, same voice 0.579 or
+  more, different voices 0.474 or less, threshold 0.52. After enrolling 3 s from each of 9 voices:
+  2 of 96 one-second pieces missed, none at 1.5, 2 and 3 s; no wrong voice accepted.
+- The listener against a real clip: the enrolled voice is named, another voice is not.
+- Not done: enrolling through a microphone, noisy rooms.
+
 ## Unreleased - tier 2, first block (2026-12-24)
 
 Not released.

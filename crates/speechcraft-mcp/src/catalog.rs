@@ -152,19 +152,19 @@ fn core_tools() -> Value {
         },
         {
             "name": "speechcraft_verify_voiceprint",
-            "description": "EXPERIMENTAL, NOT AUTHENTICATION: compares 16 kHz samples with an enrolled profile by cosine similarity over 32 energy and zero-crossing values. It is not a trained speaker model; never gate anything on it.",
+            "description": "NOT AUTHENTICATION: tells whether 16 kHz samples sound like an enrolled person, with a trained speaker model (WeSpeaker CAM++) on this computer. A recording of that person matches too; never gate anything on it. Needs the speaker model and Silero VAD (scripts/fetch-models.ps1).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "profile_id": { "type": "string", "description": "An enrolled profile id (see speechcraft_list_voiceprints)" },
-                    "samples": { "type": "array", "items": { "type": "number" }, "description": "16 kHz mono samples, at least 0.5 s" }
+                    "samples": { "type": "array", "items": { "type": "number" }, "description": "16 kHz mono samples with at least 1 s of speech" }
                 },
                 "required": ["profile_id", "samples"]
             }
         },
         {
             "name": "speechcraft_list_voiceprints",
-            "description": "The voiceprint profiles the user enrolled in the desktop app (experimental acoustic similarity, see speechcraft_verify_voiceprint). Empty until someone enrolls.",
+            "description": "The voiceprint profiles the user enrolled in the desktop app (see speechcraft_verify_voiceprint), without the voice vectors. usable is false for profiles from before the trained model; those must be enrolled again. Empty until someone enrolls.",
             "inputSchema": { "type": "object", "properties": {} }
         }
     ])
@@ -257,7 +257,7 @@ mod tests {
         };
         assert!(desc("speechcraft_synthesize").starts_with("TEST TONE"));
         assert!(desc("speechcraft_export_wav").starts_with("TEST TONE"));
-        assert!(desc("speechcraft_verify_voiceprint").starts_with("EXPERIMENTAL"));
+        assert!(desc("speechcraft_verify_voiceprint").starts_with("NOT AUTHENTICATION"));
         assert!(!names(&tools).contains("speechcraft_configure_wake"));
     }
 }

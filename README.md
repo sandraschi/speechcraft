@@ -56,13 +56,13 @@ what is missing: [docs/gaps.md](docs/gaps.md).
 | Spoken timeline with WAV export at -16 LUFS | Implemented | ITU-R BS.1770 K-weighting and gating, gain held so the true peak (4x oversampled) stays under -1 dBTP; the status line reports true peak and sample peak. Measured, not a look-ahead limiter. |
 | Live spectrum, waveform and level of the microphone | Implemented | Real FFT; flat when the microphone is off. |
 | Prosody sliders | Partial | They build a Gemini style line. They are not phoneme or pitch control of the speech. |
-| Voiceprint compare | Partial | 32 hand-made features, experimental. Not authentication. |
+| Speaker identification (Voiceprint Vault, `speechcraft_verify_voiceprint`) | Implemented | A trained speaker model (WeSpeaker CAM++, 29 MB, `scripts\fetch-models.ps1 -Only vad,speaker`) compares voices on this computer; the listener puts the name of an enrolled voice on the commands it sends. Measured on 2026-12-24 on 9 to 13 clean test voices: no wrong voice accepted, 2 of 96 one-second pieces missed, none from 1.5 s up. Not measured on noisy or microphone audio. A recording of the person matches too: not authentication. |
 | Saved state (settings, timeline, voiceprints) | Implemented | JSON under `%LOCALAPPDATA%\speechcraft`. |
 | MCP server (stdio, 23 tools) | Implemented | Tone tools are marked TEST TONE in their descriptions. The legacy wake tool was removed on 2026-12-24. |
 | Welcome screen (craft 3-3-1 pattern) | Implemented | Opens on start until turned off; three starter cards, three readiness pills from real state; Help > Welcome Screen... reopens it; `--screen welcome` for screenshots. Checked by screenshot in the dark Battle skin only. |
 | In-app help, onboarding checklist, document stack | Implemented | README, HELP, changelog, gaps and the audit reports are readable inside the app. |
 | Offline text-to-speech (Piper or Kokoro through sherpa-onnx) | Implemented, English only | `engine: local` in `speechcraft_speak`, `--say --engine local`, the app's Speak buttons and the timeline export use the installed voice when chosen or when no Gemini key is stored. Install from Settings or with `scripts\fetch-models.ps1 -Only voice-en` (voice 65 MB plus `lexicon-en-us.txt` 6 MB). Run for real on 2026-12-24: the CLI spoke a sentence (3.6 s) and the real-voice test passes; the app's buttons and the offline timeline export were not clicked. English only: sherpa-onnx 2.x has no built-in phonemizer and upstream publishes an English lexicon only, so there is no German offline voice. |
-| Trained speaker verification | Planned | Needs a speaker-embedding model. |
+| Trained speaker verification | Implemented | See "Speaker identification" above. It replaced the 32 hand-made features on 2026-12-24. |
 | Choosing the playback device | Implemented | The speaker picked in Settings or the Audio Cockpit is used for speech, tones, timer rings and Gemini Live, in the app, the CLI and the MCP server. A saved device that is gone falls back to the Windows default. Checked by unit test and by build, not by ear with two outputs. |
 | MP3, FLAC or Opus export, audio editing | Planned | WAV only. |
 
@@ -96,8 +96,8 @@ the older lines are kept as history.
   peak is not measured, so it is not a full EBU R128 chain.*
 - **7-Locale Multilingual Support**: English, German, French, Spanish, Japanese, Korean, and Chinese.
   *Real state: UI strings in 7 locales.*
-- **Voiceprints** (`speechcraft_verify_voiceprint`): *real state: hand-made 32-value acoustic
-  features with cosine similarity, not a trained speaker model; do not use it for authentication.*
+- **Voiceprints** (`speechcraft_verify_voiceprint`): *real state: since 2026-12-24 a trained speaker
+  model (was 32 hand-made values); it tells voices apart; do not use it for authentication.*
 - **Gemini speech and Gemini 4 Live**: *real state: working and tested, see the sections below.*
 
 ## Getting Started
@@ -132,7 +132,7 @@ Rust, and stdio has no port.)
 
 SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio (stdio has no port; the
 old heading's 14132 is the `--serve` HTTP port). `speechcraft_configure_wake`,
-`speechcraft_verify_voiceprint`, `speechcraft_synthesize` and `speechcraft_export_wav` work on the
+`speechcraft_synthesize` and `speechcraft_export_wav` work on the
 scaffolding described above; `speechcraft_speak` is real speech.
 
 - `speechcraft_status`: Get studio status, active wake word, sensitivity, and control port.
@@ -141,8 +141,8 @@ scaffolding described above; `speechcraft_speak` is real speech.
 - `speechcraft_route_intent`: Route natural voice commands to fleet agent bus (`10996`).
 - `speechcraft_synthesize`: Synthesize vocal audio with prosody shaping and optional host speaker playback.
 - `speechcraft_export_wav`: Generate broadcast-mastered EBU R128 (-16 LUFS) WAV byte buffer.
-- `speechcraft_verify_voiceprint`: Authenticate 16kHz audio against enrolled biometric voiceprints.
-- `speechcraft_list_voiceprints`: List registered voiceprints and 32-dim biometric embeddings.
+- `speechcraft_verify_voiceprint`: Tell whether 16 kHz audio sounds like an enrolled voice (trained speaker model). Not authentication.
+- `speechcraft_list_voiceprints`: List enrolled voices, without the voice vectors.
 - `speechcraft_timeline_manage`: Manage spoken literature multitrack timeline paragraphs.
 - `speechcraft_speak`: Speak a text with Gemini 3.8 Flash TTS, a voice and a delivery style.
 - `speechcraft_stop_speaking`: Stop what is being spoken.
@@ -162,7 +162,7 @@ Added since that list was written (23 tools in total since 2026-12-24, same list
 
 State on 2026-12-24: `speechcraft_export_wav` now uses the BS.1770 loudness code;
 `speechcraft_synthesize` and `speechcraft_configure_wake` are marked LEGACY (tones and synthetic
-templates); `speechcraft_verify_voiceprint` compares hand-made features and is not authentication;
+templates); `speechcraft_verify_voiceprint` uses a trained speaker model and is not authentication;
 `speechcraft_route_intent` really posts to the router.
 
 Changed later on 2026-12-24: `speechcraft_configure_wake` and the energy-template detector behind
@@ -211,7 +211,7 @@ status notes, kept as written.
 (`--serve`, 127.0.0.1:14132), Gemini Live studio tab in the app, 4 crates, about 11k lines of Rust,
 97 test functions. Added 2026-12-18: Fish Audio Realtime1-Mini as the `fish` live provider
 (OpenAI Realtime protocol) next to Gemini; the app Live tab still starts Gemini only. Wake word,
-voiceprint and loudness mastering are scaffolding (see Capabilities); local STT is in
+voiceprint and loudness mastering were scaffolding then (see Capabilities for today); local STT is in
 `speechcraft-local`.
 
 *As of 2026-11:* 4-crate Rust ArtCraft (dsp-first), port 14132; timeline

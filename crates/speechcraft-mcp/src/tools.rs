@@ -213,12 +213,6 @@ pub fn call_tool(
             }) else {
                 return json!({ "success": false, "error": "samples are required (16 kHz mono)" });
             };
-            if samples.len() < 8_000 {
-                return json!({
-                    "success": false,
-                    "error": format!("need at least 8000 samples (0.5 s at 16 kHz), got {}", samples.len())
-                });
-            }
             engine.dispatch(
                 Command::VerifyVoiceprint {
                     profile_id,

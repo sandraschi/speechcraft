@@ -14,15 +14,11 @@ pub mod output;
 pub mod player;
 pub mod stream_player;
 pub mod synth;
-pub mod voiceprint;
 
 pub use capture::{resample_and_downmix, AudioCaptureError, AudioCaptureManager, InputDeviceInfo};
 pub use output::{active_output_name, preferred_output, set_preferred_output};
 use serde::{Deserialize, Serialize};
 pub use synth::{AcousticSynthesizer, GeneratedAudioClip, OutputDeviceInfo, SynthError};
-pub use voiceprint::{
-    VoiceprintEnclave, VoiceprintMatchResult, BIOMETRIC_MATCH_THRESHOLD, VOICEPRINT_EMBEDDING_DIM,
-};
 
 pub const SAMPLE_RATE_16K: u32 = 16_000;
 pub const FRAME_SIZE_16K: usize = 1280; // 80ms chunk at 16kHz

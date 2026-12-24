@@ -22,7 +22,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - **Local Listener (`speechcraft-local`)**: Static `sherpa-onnx` 2.0 in-process wake-word spotter + Silero VAD endpointing + Parakeet TDT v3 / SenseVoice STT routing commands to `fleet-agent` (`http://127.0.0.1:10996/api/voice/intent`).
 - **Cockpit & Acoustic Visualizer**: Live spectrum (FFT, 60 Hz to 8 kHz), waveform and level meter in dBFS of the chosen microphone, with `Ctrl+Wheel` UI zoom and a scale slider. The displays stay flat while the microphone is off. A typed command can be sent to the fleet voice bus; the answer, or "unreachable", is shown as it comes back.
 - **Prosody Sculptor & Spoken Timeline**: Five sliders that write a delivery-style line for Gemini (shown on screen, editable by copy), a paragraph list where each paragraph keeps its own voice, and one WAV export normalised to `-16.0 LUFS` (ITU-R BS.1770 K-weighting and gating, sample peak held under -1 dBFS; true peak is not measured). Exports go to `Documents\SpeechCraft`.
-- **Voiceprint Vault (experimental)**: Enrols 3 seconds from the microphone and compares later takes using 32 hand-made loudness and zero-crossing values. It is not a trained speaker model and must not be used to unlock or approve anything.
+- **Voiceprint Vault**: Enrols 3 seconds from the microphone and compares later takes with a trained speaker model on this computer (`scripts\fetch-models.ps1 -Only vad,speaker`, 29 MB). Only speech counts; silence and room noise are refused. The Local Listener puts the name of an enrolled voice on the commands it sends; it reads the enrolled voices when it starts. A recording of a person matches too, so it must not be used to unlock or approve anything. Voices enrolled before 2026-12-24 must be enrolled again.
 - **Craft LLM & Right-Sidebar Chat Dock (`Ctrl+J`)**: Shared `~/.craft/ai_config.json` provider/VRAM management and multi-turn studio chat with per-message Gemini 3.8 TTS **Speak** and **Auto-Speak**.
 
 ## Usage (GUI, CLI & MCP)
@@ -70,7 +70,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - Done (checked 2026-12-24, the server answers `resources/list` and `resources/read`): Bundled `skills/speechcraft-workflow/SKILL.md` MCP resources (`skill://`) per `CRAFT_SKILLS_AND_CHAT_STANDARD`.
 - Persisting `show_buttonbar` / `show_left_sidebar` / `show_chat_dock` layout flags into `settings.json`.
 - Done 2026-12-24: the Cockpit's simulated `VoiceBusManager` dispatch card now sends real requests to the bus.
-- A trained speaker model for the Voiceprint Vault, MP3/FLAC export. The full list is in `docs/gaps.md`.
+- MP3/FLAC export. The full list is in `docs/gaps.md`.
 - Done 2026-12-24: a welcome screen on start (Help > Welcome Screen... reopens it; untick "Show this welcome screen on startup" to stop it).
 - Done 2026-12-24: choosing the playback device (Settings or Audio Cockpit) and offline text-to-speech (install the English voice in Settings, then pick "Offline voice"; English only, see `docs/gaps.md`).
 
