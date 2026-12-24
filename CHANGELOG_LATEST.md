@@ -48,7 +48,8 @@ without a cloud service or a key.
 Download the per-user `speechcraft-0.4.0-setup.exe` (no admin rights, adds a Start Menu entry and
 an uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The exes are
 unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway". The portable zip holds
-the same exes and is there for the craft launcher.
+the same exes and is there for the craft launcher. The owner's manual is attached as EPUB (phone,
+tablet, e-reader).
 
 ---
 
