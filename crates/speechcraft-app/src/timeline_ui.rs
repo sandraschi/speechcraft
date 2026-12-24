@@ -66,10 +66,11 @@ fn write_master(
     Ok((
         path.clone(),
         format!(
-            "Exported {what}: {} - {secs:.1} s, {:.1} LUFS (was {:.1}), peak {:.1} dBFS{limited}",
+            "Exported {what}: {} - {secs:.1} s, {:.1} LUFS (was {:.1}), true peak {:.1} dBTP (4x oversampled), sample peak {:.1} dBFS{limited}",
             path.display(),
             n.after_lufs,
             n.before_lufs,
+            n.true_peak_db,
             n.peak_db
         ),
     ))
@@ -166,9 +167,9 @@ impl SpeechCraftApp {
             }
             return;
         }
-        if speak::key_source() == "missing" {
+        if !self.can_speak() {
             self.status_msg =
-                "No Gemini API key: add one in Settings, or switch the engine to Test tone."
+                "Nothing can speak yet: add a Gemini key or install an offline voice in Settings, or switch to Test tone."
                     .to_string();
             return;
         }
@@ -184,7 +185,11 @@ impl SpeechCraftApp {
         let style = self.timeline_style_opt();
         let (tx, rx) = std::sync::mpsc::channel();
         self.timeline_rx = Some(rx);
-        self.status_msg = format!("Speaking {} paragraph(s) with Gemini TTS...", parts.len());
+        self.status_msg = format!(
+            "Speaking {} paragraph(s) with {}...",
+            parts.len(),
+            self.speech_engine_label()
+        );
         let _ = std::thread::Builder::new()
             .name("speechcraft-timeline-export".to_string())
             .spawn(move || {
@@ -197,6 +202,7 @@ impl SpeechCraftApp {
                         voice: Some(part.voice.clone()),
                         style: style.clone(),
                         model: None,
+                        ..Default::default()
                     };
                     match speak::synthesize(&req) {
                         Ok(speech) => {
@@ -259,8 +265,10 @@ impl SpeechCraftApp {
             };
             return;
         }
-        if speak::key_source() == "missing" {
-            self.status_msg = "No Gemini API key: add one in Settings.".to_string();
+        if !self.can_speak() {
+            self.status_msg =
+                "Nothing can speak yet: add a Gemini key or install an offline voice in Settings."
+                    .to_string();
             return;
         }
         let voice = self.voice_for(&item.speaker_voice_id);
@@ -269,6 +277,7 @@ impl SpeechCraftApp {
             voice: Some(voice.clone()),
             style: self.timeline_style_opt(),
             model: None,
+            ..Default::default()
         };
         let (tx, rx) = std::sync::mpsc::channel();
         self.timeline_rx = Some(rx);
@@ -298,7 +307,8 @@ impl SpeechCraftApp {
         let palette = self.skin.palette();
         let loc = self.locale;
         let dim = palette.text_secondary;
-        let key_missing = speak::key_source() == "missing";
+        let key_missing = !self.can_speak();
+        let speech_label = self.speech_engine_label();
 
         ui.heading(i18n::t(I18nKey::SpokenTimeline, loc));
         ui.label(
@@ -313,7 +323,8 @@ impl SpeechCraftApp {
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(egui::RichText::new("Engine:").color(palette.accent_a));
-                    ui.selectable_value(&mut self.timeline_use_gemini_tts, true, "Gemini 3.8 TTS");
+                    ui.selectable_value(&mut self.timeline_use_gemini_tts, true, speech_label)
+                        .on_hover_text("The speech engine chosen in Settings");
                     ui.selectable_value(&mut self.timeline_use_gemini_tts, false, "Test tone")
                         .on_hover_text("A tone as long as the text. Not speech: for checking levels offline.");
                     if self.timeline_use_gemini_tts {
@@ -349,7 +360,7 @@ impl SpeechCraftApp {
                 if self.timeline_use_gemini_tts && key_missing {
                     ui.colored_label(
                         palette.accent_warn,
-                        "No Gemini API key yet: Play and Export need one (Settings), or use Test tone.",
+                        "Nothing can speak yet: Play and Export need a Gemini key or an offline voice (Settings), or use Test tone.",
                     );
                 }
             });

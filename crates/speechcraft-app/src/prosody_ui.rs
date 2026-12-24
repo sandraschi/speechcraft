@@ -164,7 +164,8 @@ impl SpeechCraftApp {
         );
         ui.add_space(6.0);
 
-        let key_missing = speak::key_source() == "missing";
+        let key_missing = !self.can_speak();
+        let offline = self.effective_engine() == speechcraft_core::SpeechEngine::Local;
         ui.horizontal(|ui| {
             let can_speak = !busy && !key_missing && !self.preview_text.trim().is_empty();
             if ui
@@ -188,6 +189,9 @@ impl SpeechCraftApp {
                     voice: Some(voice.clone()),
                     style: Some(style.clone()),
                     model: None,
+                    // The offline voice has no style line; it follows the rate slider.
+                    speed: Some(self.rate_val),
+                    engine: None,
                 };
                 let (tx, rx) = std::sync::mpsc::channel();
                 self.prosody_rx = Some(rx);
@@ -240,7 +244,15 @@ impl SpeechCraftApp {
         if key_missing {
             ui.colored_label(
                 palette.accent_warn,
-                "No Gemini API key yet: speaking needs one. Add it in Settings.",
+                "Nothing can speak yet: add a Gemini key or install an offline voice in Settings.",
+            );
+        } else if offline {
+            ui.label(
+                egui::RichText::new(
+                    "The offline voice is in use. It follows the rate slider only; pitch, warmth, \
+                     breathiness and gravity need Gemini.",
+                )
+                .color(palette.text_secondary),
             );
         }
         ui.add_space(6.0);

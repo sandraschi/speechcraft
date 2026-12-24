@@ -93,6 +93,19 @@ impl LocalListenerPanel {
     /// Downloads and unpacks the sherpa-onnx models into `model_root()` on a
     /// background thread (zero terminal required, works from installed exe).
     pub fn start_model_download(&mut self, include_sense_voice: bool, status_msg: &mut String) {
+        let mut ids = vec!["vad", "kws", "parakeet"];
+        if include_sense_voice {
+            ids.push("sensevoice");
+        }
+        self.start_download(ids, status_msg);
+    }
+
+    /// Downloads one offline voice: `voice-en` or `voice-de` (about 65 MB each).
+    pub fn start_voice_download(&mut self, id: &'static str, status_msg: &mut String) {
+        self.start_download(vec![id], status_msg);
+    }
+
+    fn start_download(&mut self, ids: Vec<&'static str>, status_msg: &mut String) {
         {
             let mut s = self.shared.lock().unwrap_or_else(|p| p.into_inner());
             if s.downloading {
@@ -104,7 +117,7 @@ impl LocalListenerPanel {
         }
         let root = model_root();
         let shared = Arc::clone(&self.shared);
-        *status_msg = format!("Downloading local speech models to {}...", root.display());
+        *status_msg = format!("Downloading {} to {}...", ids.join(", "), root.display());
         Self::push_event(
             &shared,
             format!("[download] Starting model install into {}", root.display()),
@@ -113,7 +126,7 @@ impl LocalListenerPanel {
         let _ = std::thread::Builder::new()
             .name("speechcraft-model-downloader".to_string())
             .spawn(move || {
-                let res = download_models_blocking(&root, include_sense_voice, |msg| {
+                let res = download_models_blocking(&root, &ids, |msg| {
                     Self::push_event(&shared, format!("[download] {msg}"));
                 });
                 let mut s = shared.lock().unwrap_or_else(|p| p.into_inner());
@@ -121,9 +134,8 @@ impl LocalListenerPanel {
                 s.download_done = true;
                 match res {
                     Ok(()) => {
-                        s.lines.push(
-                            "[download] All requested local models installed and ready.".into(),
-                        );
+                        s.lines
+                            .push("[download] Everything requested is installed and ready.".into());
                     }
                     Err(e) => {
                         s.last_error = Some(e.clone());
@@ -640,7 +652,7 @@ impl LocalListenerPanel {
 /// Downloads missing sherpa-onnx models into `root` using system `curl` and `tar`.
 fn download_models_blocking(
     root: &std::path::Path,
-    include_sense_voice: bool,
+    wanted: &[&str],
     mut on_progress: impl FnMut(&str),
 ) -> Result<(), String> {
     use std::process::Command;
@@ -648,7 +660,7 @@ fn download_models_blocking(
     std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
 
     let base = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
-    let items: [(&str, &str, &str, bool); 4] = [
+    let items: [(&str, &str, &str, bool); 6] = [
         (
             "vad",
             "silero_vad.onnx",
@@ -673,11 +685,24 @@ fn download_models_blocking(
             "asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
             true,
         ),
+        // Offline voices (Piper through sherpa-onnx), see speechcraft_local::tts.
+        (
+            "voice-en",
+            "vits-piper-en_US-lessac-medium/tokens.txt",
+            "tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
+            true,
+        ),
+        (
+            "voice-de",
+            "vits-piper-de_DE-thorsten-medium/tokens.txt",
+            "tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2",
+            true,
+        ),
     ];
 
     let curl_bin = if cfg!(windows) { "curl.exe" } else { "curl" };
     for (id, check, rel_url, is_archive) in items {
-        if id == "sensevoice" && !include_sense_voice {
+        if !wanted.contains(&id) {
             continue;
         }
         if root.join(check).is_file() {

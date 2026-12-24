@@ -7,7 +7,7 @@ use crate::SpeechCraftApp;
 use craft_biz_ui::skins::{self, SkinPalette};
 use eframe::egui;
 use speechcraft_core::i18n::AppLocale;
-use speechcraft_core::{speak, storage};
+use speechcraft_core::{speak, storage, SpeechEngine};
 
 /// One key row: where the key comes from now, a field to paste one, Store and Clear.
 fn key_row(
@@ -62,6 +62,41 @@ fn key_row(
 }
 
 impl SpeechCraftApp {
+    /// The speaker picker. A change applies at once to everything that plays sound and
+    /// is saved with the settings.
+    pub(crate) fn output_picker(&mut self, ui: &mut egui::Ui, id: &str) {
+        let before = self.selected_output.clone();
+        let default_label = match self.output_devices.iter().find(|d| d.is_default) {
+            Some(d) => format!("Windows default ({})", d.name),
+            None => "Windows default".to_string(),
+        };
+        let shown = self
+            .selected_output
+            .clone()
+            .unwrap_or_else(|| default_label.clone());
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.selected_output, None, default_label);
+                for d in &self.output_devices {
+                    ui.selectable_value(
+                        &mut self.selected_output,
+                        Some(d.name.clone()),
+                        d.name.clone(),
+                    );
+                }
+            });
+        if self.selected_output != before {
+            speechcraft_dsp::set_preferred_output(self.selected_output.clone());
+            self.save_settings();
+            self.status_msg = format!(
+                "Sound now plays on {}.",
+                speechcraft_dsp::active_output_name()
+                    .unwrap_or_else(|| "the default output".to_string())
+            );
+        }
+    }
+
     pub(crate) fn render_settings(&mut self, ui: &mut egui::Ui) {
         let palette = self.skin.palette();
         let cyan = palette.accent_a;
@@ -109,24 +144,13 @@ impl SpeechCraftApp {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Speakers:");
-                    let cur = self
-                        .output_devices
-                        .get(self.selected_output_idx)
-                        .map(|d| d.name.as_str())
-                        .unwrap_or("none found");
-                    egui::ComboBox::from_id_salt("settings_output")
-                        .selected_text(cur)
-                        .show_ui(ui, |ui| {
-                            for (i, d) in self.output_devices.iter().enumerate() {
-                                ui.selectable_value(&mut self.selected_output_idx, i, d.name.clone());
-                            }
-                        });
+                    self.output_picker(ui, "settings_output");
                 });
                 ui.label(
                     egui::RichText::new(
                         "The microphone picked here is the Audio Cockpit's. Gemini Live and the Local \
-                         Listener have their own microphone pickers. Playback uses the Windows default \
-                         output; the speaker choice is saved but not applied yet.",
+                         Listener have their own microphone pickers. Speech, tones and Gemini Live play \
+                         on the speaker picked here.",
                     )
                     .size(11.0)
                     .color(dim),
@@ -160,7 +184,7 @@ impl SpeechCraftApp {
                 );
                 ui.checkbox(
                     &mut self.speak_reply,
-                    "Speak the bus's answers aloud (Gemini TTS, needs a key)",
+                    "Speak the bus's answers aloud (with the speech engine chosen below)",
                 );
             });
         ui.add_space(8.0);
@@ -176,7 +200,84 @@ impl SpeechCraftApp {
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
                         ui.label("Speaking text:");
-                        ui.label("Google Gemini 3.8 Flash TTS (cloud, needs a Gemini key)");
+                        ui.horizontal(|ui| {
+                            let before = (self.speech_engine, self.local_voice.clone());
+                            ui.selectable_value(
+                                &mut self.speech_engine,
+                                SpeechEngine::Gemini,
+                                "Gemini (cloud, needs a key)",
+                            );
+                            ui.selectable_value(
+                                &mut self.speech_engine,
+                                SpeechEngine::Local,
+                                "Offline voice (this computer)",
+                            );
+                            if !self.offline_voices.is_empty() {
+                                let shown = self
+                                    .local_voice
+                                    .clone()
+                                    .unwrap_or_else(|| "first English voice".to_string());
+                                egui::ComboBox::from_id_salt("settings_local_voice")
+                                    .selected_text(shown.trim_start_matches("vits-piper-"))
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut self.local_voice,
+                                            None,
+                                            "first English voice",
+                                        );
+                                        for id in self.offline_voices.clone() {
+                                            let label =
+                                                id.trim_start_matches("vits-piper-").to_string();
+                                            ui.selectable_value(
+                                                &mut self.local_voice,
+                                                Some(id),
+                                                label,
+                                            );
+                                        }
+                                    });
+                            }
+                            if before != (self.speech_engine, self.local_voice.clone()) {
+                                self.save_settings();
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Used right now:");
+                        ui.label(if self.can_speak() {
+                            self.speech_engine_label()
+                        } else {
+                            "nothing can speak yet: add a Gemini key or install an offline voice"
+                                .to_string()
+                        });
+                        ui.end_row();
+                        ui.label("Offline voices:");
+                        ui.horizontal(|ui| {
+                            let installed = |id: &str| self.offline_voices.iter().any(|v| v == id);
+                            let en = installed(speak::DEFAULT_VOICE_EN);
+                            let de = installed(speak::DEFAULT_VOICE_DE);
+                            let busy = self.local_listener.is_downloading();
+                            if en {
+                                ui.label("English installed");
+                            } else if ui
+                                .add_enabled(!busy, egui::Button::new("Install English (65 MB)"))
+                                .clicked()
+                            {
+                                self.local_listener
+                                    .start_voice_download("voice-en", &mut self.status_msg);
+                            }
+                            if de {
+                                ui.label("German installed");
+                            } else if ui
+                                .add_enabled(!busy, egui::Button::new("Install German (65 MB)"))
+                                .clicked()
+                            {
+                                self.local_listener
+                                    .start_voice_download("voice-de", &mut self.status_msg);
+                            }
+                            if busy {
+                                ui.spinner();
+                                ui.label("downloading...");
+                            }
+                        });
                         ui.end_row();
                         ui.label("Live conversation:");
                         ui.label("Gemini 4 Live or Fish Realtime (cloud, picked in the Live tab)");
