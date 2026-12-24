@@ -56,10 +56,11 @@ what is missing: [docs/gaps.md](docs/gaps.md).
 | Spoken timeline with WAV export at -16 LUFS | Implemented | ITU-R BS.1770 K-weighting and gating, gain held so the true peak (4x oversampled) stays under -1 dBTP; the status line reports true peak and sample peak. Measured, not a look-ahead limiter. |
 | Live spectrum, waveform and level of the microphone | Implemented | Real FFT; flat when the microphone is off. |
 | Prosody sliders | Partial | They build a Gemini style line. They are not phoneme or pitch control of the speech. |
+| Voice cloning (offline, English) | Partial | A WAV recording with 3 to 30 s of clear speech becomes an offline voice (`speechcraft_clone_voice`, `speechcraft-mcp clone --name anna file.wav`, or the Voiceprint Vault) that `speechcraft_speak`, the Speak buttons and the timeline use. Pocket TTS on this computer, `scripts\fetch-models.ps1 -Only vad,speaker,voice-clone`. Each new voice is measured against its recording: clear English recordings gave 0.45 to 0.67, a French speaker about 0.2, which does not sound like the person. German speakers are not tested. No recording from the microphone, speaking rate has no effect. For your own voice or one whose owner agreed. |
 | Live text while a command is spoken | Implemented | English or German, `scripts\fetch-models.ps1 -Only stream-en,stream-de`; grows in steps of about 1.3 s. Tested on recorded clips, not yet through a microphone. The final text comes from the offline model. |
 | Speaker identification (Voiceprint Vault, `speechcraft_verify_voiceprint`) | Implemented | A trained speaker model (WeSpeaker CAM++, 29 MB, `scripts\fetch-models.ps1 -Only vad,speaker`) compares voices on this computer; the listener puts the name of an enrolled voice on the commands it sends. Measured on 2026-12-24 on 9 to 13 clean test voices: no wrong voice accepted, 2 of 96 one-second pieces missed, none from 1.5 s up. Not measured on noisy or microphone audio. A recording of the person matches too: not authentication. |
 | Saved state (settings, timeline, voiceprints) | Implemented | JSON under `%LOCALAPPDATA%\speechcraft`. |
-| MCP server (stdio, 23 tools) | Implemented | Tone tools are marked TEST TONE in their descriptions. The legacy wake tool was removed on 2026-12-24. |
+| MCP server (stdio, 24 tools) | Implemented | Tone tools are marked TEST TONE in their descriptions. The legacy wake tool was removed on 2026-12-24. |
 | Welcome screen (craft 3-3-1 pattern) | Implemented | Opens on start until turned off; three starter cards, three readiness pills from real state; Help > Welcome Screen... reopens it; `--screen welcome` for screenshots. Checked by screenshot in the dark Battle skin only. |
 | In-app help, onboarding checklist, document stack | Implemented | README, HELP, changelog, gaps and the audit reports are readable inside the app. |
 | Offline text-to-speech (Piper or Kokoro through sherpa-onnx) | Implemented, English only | `engine: local` in `speechcraft_speak`, `--say --engine local`, the app's Speak buttons and the timeline export use the installed voice when chosen or when no Gemini key is stored. Install from Settings or with `scripts\fetch-models.ps1 -Only voice-en` (voice 65 MB plus `lexicon-en-us.txt` 6 MB). Run for real on 2026-12-24: the CLI spoke a sentence (3.6 s) and the real-voice test passes; the app's buttons and the offline timeline export were not clicked. English only: sherpa-onnx 2.x has no built-in phonemizer and upstream publishes an English lexicon only, so there is no German offline voice. |
@@ -126,7 +127,7 @@ cargo run -p speechcraft-mcp -- --synthesize "Hello fleet"
 cargo run -p speechcraft-mcp -- --list-devices
 ```
 
-## MCP tools (stdio, 23 tools)
+## MCP tools (stdio, 24 tools)
 
 (This section was headed "FastMCP Tools (Port 14132)" until 2026-12-24. The server is hand-written
 Rust, and stdio has no port.)
@@ -149,8 +150,9 @@ scaffolding described above; `speechcraft_speak` is real speech.
 - `speechcraft_stop_speaking`: Stop what is being spoken.
 - `speechcraft_voices`: The 30 Gemini voices with gender and character.
 
-Added since that list was written (23 tools in total since 2026-12-24, same list as `mcpb/manifest.json`):
+Added since that list was written (24 tools in total since 2026-12-24, same list as `mcpb/manifest.json`):
 
+- `speechcraft_clone_voice`: Make an English offline voice from a WAV recording, or delete one.
 - `speechcraft_transcribe`: Transcribe a WAV file offline with the local sherpa-onnx models.
 - `speechcraft_models`: Which local speech models are installed.
 - `speechcraft_list_output_devices`: Enumerate speakers and other outputs.

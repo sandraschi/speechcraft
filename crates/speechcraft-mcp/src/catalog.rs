@@ -30,7 +30,7 @@ fn core_tools() -> Value {
     json!([
         {
             "name": "speechcraft_speak",
-            "description": "Speak text aloud on this computer. Engine gemini is Google Gemini 3.8 Flash TTS (needs a Gemini key and a network); engine local is an offline Piper or Kokoro voice (needs an installed voice, see speechcraft_voices). With no engine named, the saved default is used, or the offline voice when no key is stored. Returns when it has been spoken; the result names the provider used. Changes nothing but sound.",
+            "description": "Speak text aloud on this computer. Engine gemini is Google Gemini 3.8 Flash TTS (needs a Gemini key and a network); engine local is an offline Piper, Kokoro or cloned voice (needs an installed voice, see speechcraft_voices). With no engine named, the saved default is used, or the offline voice when no key is stored. Returns when it has been spoken; the result names the provider used. Changes nothing but sound.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -63,6 +63,19 @@ fn core_tools() -> Value {
                     "engine": { "type": "string", "description": "parakeet (German, English and 23 more European languages; default), sense_voice (Japanese, Chinese, Korean, Cantonese, English) or cohere_transcribe (14 languages)." }
                 },
                 "required": ["path"]
+            }
+        },
+        {
+            "name": "speechcraft_clone_voice",
+            "description": "Make an English offline voice from a recording the user gives you, on this computer (Pocket TTS, no cloud). Use a clear recording of 3 to 30 s, of the user or of someone who agreed. Returns the voice id for speechcraft_speak (engine local) and a measured likeness: about 0.45 or more sounds like the recording, about 0.2 does not. The same name replaces the earlier voice. Takes some seconds. With remove true, deletes the voice and its recording.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Name of the voice; the id becomes clone-<name>." },
+                    "path": { "type": "string", "description": "Absolute path of the WAV recording (mono, 24 kHz or more is best). Not needed with remove." },
+                    "remove": { "type": "boolean", "description": "Delete this voice instead of making it." }
+                },
+                "required": ["name"]
             }
         },
         {

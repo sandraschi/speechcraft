@@ -278,6 +278,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::env::args().skip(1),
             ))
         }
+        Some("clone") => {
+            return local_cli::clone_voice(&local_cli::CloneArgs::parse_from(
+                std::env::args().skip(1),
+            ))
+        }
         Some("models") => return local_cli::models(),
         _ => {}
     }

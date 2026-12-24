@@ -16,9 +16,9 @@ The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 | MP3, FLAC or Opus export | WAV only (16-bit PCM). |
 | True-peak limiting | Since 2026-12-24 the export measures the true peak (4x oversampled) and holds the gain so it stays under -1 dBTP. There is still no look-ahead limiter: a loud peak lowers the whole file instead of being limited. |
 | Translated interface | Menus and main headings exist in seven languages. Panel text is English. |
-| Tests that open a microphone or call Gemini | Sixteen tests need the local models, a key or a device and are skipped by default. Nothing in the test suite calls a cloud API or opens an audio device. Since 2026-12-24 two of the skipped tests are a loopback (offline voice to offline transcriber, in memory and through a WAV file); they pass on a computer with the models and are not in CI. |
+| Tests that open a microphone or call Gemini | Twenty-four tests need the local models, a key or a device and are skipped by default. Nothing in the test suite calls a cloud API or opens an audio device. Since 2026-12-24 two of the skipped tests are a loopback (offline voice to offline transcriber, in memory and through a WAV file); they pass on a computer with the models and are not in CI. |
 | Tray icon for the always-on listener | None. The listener's state is in `GET /api/v1/health`, `speechcraft-mcp --health` and the app's footer. |
-| Voice cloning | Not built. Planned, see `docs/audit/IMPROVEMENT_PLAN_2026-12-24.md`. |
+| Voice cloning | Built 2026-12-24 with Pocket TTS, offline and English only. Open: a French speaker gave a voice that does not sound like them (likeness about 0.2, clear English recordings 0.45 to 0.67) and German speakers are untested; no recording inside the app (the microphone buffer is 16 kHz, and bringing a 24 kHz recording down to 16 kHz lost the likeness); the speaking rate has no effect. Fish Audio as a second route is not checked. |
 
 ## Partly built
 

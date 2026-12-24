@@ -161,6 +161,34 @@ pub fn transcribe(a: &TranscribeArgs) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
+#[derive(Parser, Debug)]
+#[command(
+    name = "speechcraft-mcp clone",
+    about = "Make an English offline voice from a WAV recording"
+)]
+pub struct CloneArgs {
+    /// Name of the voice; its id becomes clone-<name>.
+    #[arg(long)]
+    name: String,
+    /// WAV recording with 3 to 30 s of clear speech.
+    #[arg(required_unless_present = "remove")]
+    file: Option<PathBuf>,
+    /// Delete this voice and its recording instead.
+    #[arg(long)]
+    remove: bool,
+}
+
+pub fn clone_voice(a: &CloneArgs) -> Result<(), Box<dyn std::error::Error>> {
+    let args = json!({"name": a.name, "path": a.file, "remove": a.remove});
+    let res = crate::tools::clone_tool(&args);
+    println!("{res}");
+    if res["success"] == true {
+        Ok(())
+    } else {
+        Err("no change made".into())
+    }
+}
+
 pub fn models() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",

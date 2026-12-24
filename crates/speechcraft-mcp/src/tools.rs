@@ -53,6 +53,36 @@ fn transcribe_tool(args: &Value) -> Value {
     }
 }
 
+pub(crate) fn clone_tool(args: &Value) -> Value {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    let Some(id) = speechcraft_local::tts::clone_id(text("name")) else {
+        return json!({ "success": false, "error": "name is required" });
+    };
+    if args.get("remove").and_then(Value::as_bool).unwrap_or(false) {
+        // Both "anna" and the id "clone-anna" name the voice.
+        let given = text("name");
+        let id = if speechcraft_core::speak::is_clone(given) {
+            given
+        } else {
+            id.as_str()
+        };
+        let removed = speechcraft_core::speak::remove_cloned_voice(id);
+        return json!({
+            "success": removed,
+            "voice": id,
+            "error": if removed { Value::Null } else { json!("no such cloned voice") }
+        });
+    }
+    let path = text("path").trim_matches('"');
+    if path.is_empty() {
+        return json!({ "success": false, "error": "path is required" });
+    }
+    match speechcraft_core::speak::clone_voice(text("name"), std::path::Path::new(path)) {
+        Ok(v) => json!({ "success": true, "voice": v.id, "likeness": v.likeness }),
+        Err(e) => json!({ "success": false, "error": e }),
+    }
+}
+
 fn models_tool() -> Value {
     let root = speechcraft_local::models::model_root();
     json!({
@@ -96,6 +126,7 @@ pub fn call_tool(
             v
         }
         "speechcraft_transcribe" => transcribe_tool(args),
+        "speechcraft_clone_voice" => clone_tool(args),
         "speechcraft_models" => models_tool(),
         "speechcraft_status" => {
             let mut status = engine.dispatch(Command::Status, store);

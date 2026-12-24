@@ -60,6 +60,10 @@ WAV file) pass with the installed voice and Parakeet; they are skipped by defaul
 CI, because the models are not there. Open: speaker identification, streaming transcription
 (both need a model download).
 
+State on the evening of 2026-12-24: speaker identification, streaming transcription and local
+voice cloning are built and were measured on recorded clips. Open in tier 2: the tray icon,
+tests with audio in CI, and everything that needs a person at the microphone.
+
 | Item | Why | Done when |
 |---|---|---|
 | Offline text-to-speech | Today nothing speaks without Google. Piper or Kokoro through sherpa-onnx (already a dependency) gives a voice with no key and no network. | `speechcraft_speak` has `engine: local`, the Dashboard works with no key, and the timeline can export offline. |
@@ -87,8 +91,8 @@ Sandra, in chat on 2026-12-24: voice cloning "has legitimate uses". The earlier 
 |---|---|
 | Clone a voice from a reference recording | For the user's own voice or a voice whose owner agreed: narration in one's own voice, a fixed character voice, voice banking. |
 | Route to check first | Fish Audio, which SpeechCraft already talks to, takes a reference recording. Not yet checked against its current API. |
-| Local route | A zero-shot voice through sherpa-onnx, if a model it supports does this. Not yet checked against its docs; needs a model download. |
-| Done when | A recording of at least a few seconds gives a named voice that `speechcraft_speak` and the timeline can use, and the loopback test understands it. |
+| Local route | A zero-shot voice through sherpa-onnx, if a model it supports does this. BUILT 2026-12-24 with Pocket TTS (English). |
+| Done when | A recording of at least a few seconds gives a named voice that `speechcraft_speak` and the timeline can use, and the loopback test understands it. DONE 2026-12-24 for clear English recordings; not for a French speaker; German untested. |
 
 ## Not planned
 

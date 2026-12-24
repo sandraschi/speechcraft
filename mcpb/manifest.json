@@ -3,7 +3,7 @@
   "name": "speechcraft",
   "display_name": "SpeechCraft",
   "version": "__VERSION__",
-  "description": "SpeechCraft MCP server (23 tools): speech output with Gemini or an offline voice, offline sherpa-onnx transcription, the fleet voice bus and the narration timeline.",
+  "description": "SpeechCraft MCP server (24 tools): speech output with Gemini or an offline voice, offline sherpa-onnx transcription, the fleet voice bus and the narration timeline.",
   "author": {
     "name": "Sandra Schipal",
     "url": "https://github.com/sandraschi"
@@ -42,6 +42,10 @@
     {
       "name": "speechcraft_transcribe",
       "description": "Transcribe a WAV file offline with a local sherpa-onnx model (Parakeet, SenseVoice or Cohere Transcribe)."
+    },
+    {
+      "name": "speechcraft_clone_voice",
+      "description": "Make an English offline voice from a recording, on this computer, with a measured likeness; or delete one."
     },
     {
       "name": "speechcraft_models",

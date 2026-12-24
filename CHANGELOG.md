@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased - tier 2, voice cloning (2026-12-24)
+
+Not released.
+
+### Added
+- **An offline voice from a recording.** A WAV file with 3 to 30 s of clear speech becomes an
+  English voice named `clone-<name>` (Pocket TTS on this computer, no cloud): the MCP tool
+  `speechcraft_clone_voice`, `speechcraft-mcp clone --name anna file.wav` (`--remove` deletes), or
+  "Speak in a recorded voice" in the Voiceprint Vault. `speechcraft_speak`, Settings and the
+  timeline use it like any offline voice. It is never the default unless chosen.
+- **A measured likeness.** Each new voice says a sentence and the speaker model compares it with
+  the recording, so a voice that does not sound like the person is reported as such.
+- Models: `scripts\fetch-models.ps1 -Only vad,speaker,voice-clone` (weights CC-BY-4.0, Kyutai).
+
+### Checked
+- Clones of clear English recordings score 0.45 to 0.67 and the offline transcriber understands
+  every word; about 0.6 s of work per second of speech.
+- Found while measuring and handled: room noise before the voice took a good clone from about 0.55
+  to about 0.15, so the recording is cut to where speech starts (now 0.52 on the same clip);
+  bringing a 24 kHz recording down to 16 kHz did the same, so it keeps its rate.
+- Does not work well: a French speaker gave about 0.2 with every part of the recording tried.
+  German speakers are not tested. The speaking rate has no effect on a cloned voice.
+- Not done: listening to a cloned voice by ear; clicking the card in the app; recording in the app.
+
 ## Unreleased - tier 2, live text (2026-12-24)
 
 Not released.
