@@ -3,16 +3,22 @@
 **Purpose**: Local-first acoustic studio, wake word coordinator, and neural voice command bus for the ArtCraft ecosystem.
 
 ## Fleet Context
-- Local-first zero-panic Rust architecture (`crates/speechcraft-core`, `crates/speechcraft-dsp`, `crates/speechcraft-app`, `crates/speechcraft-mcp`).
+- Local-first zero-panic Rust architecture (`crates/speechcraft-core`, `crates/speechcraft-dsp`, `crates/speechcraft-local` (sherpa-onnx wake word, VAD, offline STT), `crates/speechcraft-app`, `crates/speechcraft-mcp`).
+- State on 2026-12-24: `docs/audit/AUDIT_2026-12-24.md` (what was fake and is fixed),
+  `docs/gaps.md` (what is still missing), `docs/audit/IMPROVEMENT_PLAN_2026-12-24.md` (what next).
 - Port **14132** (registered in `mcp-central-docs/operations/WEBAPP_PORTS.md`) is the HTTP voice
   service `speechcraft-mcp --serve`, the only listener. The app's and the stdio server's
   `--control` flag opens no port (checked 2026-12-07).
 - Honesty: wake word templates, voiceprints and the LUFS meter are scaffolding (see README
   Capabilities). Do not describe them as working until a real model backs them.
+  (2026-12-24: the LUFS meter is now ITU-R BS.1770 and no longer scaffolding. The legacy wake
+  templates and the voiceprints still are; the working wake word is in `speechcraft-local`.)
 - Fleet voice command bus router ingress: `http://127.0.0.1:10996/api/voice/intent`.
 - Wake words: `wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`.
 - Fleet-standard 7-locale multilingual i18n (`En`, `De`, `Fr`, `Es`, `Ja`, `Ko`, `Zh`).
 - Backed by DatabaseCraft store for voiceprints, audio clips, and intent telemetry.
+  (2026-12-24: not true in the code. State is JSON files under `%LOCALAPPDATA%\speechcraft`,
+  see `speechcraft-core/src/storage.rs`; the unused DatabaseCraft dependency was removed.)
 
 ## Commands
 ```powershell
@@ -22,8 +28,14 @@ cargo test --workspace
 # Start desktop studio GUI
 cargo run -p speechcraft-app
 
-# Start FastMCP server
-cargo run -p speechcraft-mcp -- --control 14132
+# Start the MCP stdio server (hand-written Rust JSON-RPC, not FastMCP)
+cargo run -p speechcraft-mcp
+
+# Gates
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p speechcraft-mcp -- --smoke
+cargo run -p speechcraft-app -- --smoke
 ```
 
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased - audit fixes of 2026-12-24
+
+Not released. Based on `docs/audit/AUDIT_2026-12-24.md`. Not run: any Gemini or Fish call, the
+installer build.
+
+### Fixed
+- The voice bus really posts to fleet-agent and reports an unreachable router as unreachable.
+  Before, `route_intent` sent nothing and invented replies.
+- Loudness is measured per ITU-R BS.1770 (K-weighting, gating). Before, it was RMS with an offset
+  and labelled EBU R128. The timeline export is normalised to -16 LUFS under a -1 dBFS sample peak.
+- The Cockpit spectrum is a real FFT of the microphone and stays flat when the microphone is off.
+  Before, it animated without input.
+- No seeded demo data: the timeline and the voiceprint list start empty.
+- Settings, timeline and voiceprints are saved under `%LOCALAPPDATA%\speechcraft` and loaded on
+  start (app and MCP server).
+- The MCP catalog describes what each tool does; tone and template tools are marked LEGACY;
+  `mcpb/manifest.json` is checked against the catalog by a test.
+- The Cockpit speech threshold no longer starts at a value no microphone reaches; the default
+  microphone is the Windows default instead of the first in the list.
+- Panels taller than the window scroll instead of being cut off.
+
+### Added
+- MCP tools `speechcraft_transcribe` and `speechcraft_models` (24 tools in total).
+- Dashboard: "Get started" checklist (microphone, Gemini key, local models) and a "Documents and
+  help" card; README, HELP, first steps, changelog, known gaps and the audit reports are readable
+  inside the app.
+- Live tab: provider picker (Gemini Live or Fish Realtime). Not yet run against Fish Audio.
+- Timeline: add, edit, reorder and delete paragraphs, per-paragraph voice, export with measured
+  loudness to `Documents\SpeechCraft`.
+- Prosody sliders build the Gemini style line that "Speak" uses.
+- Voiceprint Vault: enrol from the microphone, compare, delete, with a warning that it is not
+  authentication.
+- Settings: Fish Audio key, "Open data folder", a plain statement of which engines are in use.
+- `speechcraft.exe --screen <name>` opens the app on one screen. Help > About shows the git commit
+  and build date.
+- `docs/gaps.md` and the reports under `docs/audit/`.
+
+### Changed
+- Screen names: Audio Cockpit, Prosody Sculptor, Spoken Timeline, Voiceprint Vault (were Ambient
+  Voice Cockpit, Prosody & Phoneme Sculptor, Spoken Literature Timeline, Voiceprint Biometric
+  Vault). Emoji removed from button labels.
+- The app's panels moved out of `main.rs` into one file per screen.
+
+### Removed
+- Unused dependencies: `rusqlite`, `databasecraft-core`, and `serde_json`, `tokio`, `chrono` in
+  `speechcraft-dsp`.
+
 ## 0.3.0 - 2026-12-12
 
 Changes since v0.2.1 (commit subjects, newest first):

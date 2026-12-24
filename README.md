@@ -40,24 +40,59 @@ Installs the Windows app and the CLI (Start Menu shortcut, CLI on the user PATH)
 
 ---
 
+## Feature matrix (2026-12-24)
+
+Checked against the code on 2026-12-24. Details and evidence: [docs/audit/AUDIT_2026-12-24.md](docs/audit/AUDIT_2026-12-24.md);
+what is missing: [docs/gaps.md](docs/gaps.md).
+
+| Feature | State | Notes |
+|---|---|---|
+| Speak text (Gemini 3.8 Flash TTS, 30 voices, delivery style) | Implemented | Needs a Gemini key. App, CLI, HTTP and MCP. |
+| Gemini 4 Live sessions (voice, translate, screen snapshots) | Implemented | App Live tab and `/api/v1/live/*`. |
+| Fish Audio Realtime as second live provider | Partial | Engine tested against a fake server; the app picker was added 2026-12-24 and has not been run against Fish Audio (no key). |
+| Local wake word, VAD and transcription (sherpa-onnx) | Implemented | Local Listener tab, `speechcraft-mcp listen`, MCP `speechcraft_transcribe`. Models are downloaded once. |
+| Fleet voice bus client | Implemented | Real HTTP POST to fleet-agent on 10996. An unreachable bus is reported as unreachable, nothing is made up. |
+| Timers by voice or typed command | Partial | Ring in the desktop app while it is open; a timer set over MCP is stored but rings nowhere. |
+| Spoken timeline with WAV export at -16 LUFS | Implemented | ITU-R BS.1770 K-weighting and gating, sample-peak ceiling -1 dBFS. No true-peak limiter. |
+| Live spectrum, waveform and level of the microphone | Implemented | Real FFT; flat when the microphone is off. |
+| Prosody sliders | Partial | They build a Gemini style line. They are not phoneme or pitch control of the speech. |
+| Voiceprint compare | Partial | 32 hand-made features, experimental. Not authentication. |
+| Saved state (settings, timeline, voiceprints) | Implemented | JSON under `%LOCALAPPDATA%\speechcraft`. |
+| MCP server (stdio, 24 tools) | Implemented | Legacy tone tools are marked LEGACY in their descriptions. |
+| In-app help, onboarding checklist, document stack | Implemented | README, HELP, changelog, gaps and the audit reports are readable inside the app. |
+| Offline text-to-speech | Planned | None today. |
+| Trained speaker verification | Planned | Needs a speaker-embedding model. |
+| Choosing the playback device | Planned | Sound plays on the Windows default output. |
+| MP3, FLAC or Opus export, audio editing | Planned | WAV only. |
+
 ## Capabilities & Architecture
 
 The list below is the original capability set. Each item carries its real state as checked in the
-code on 2026-12-07.
+code on 2026-12-07. Where the audit of 2026-12-24 changed that state, a line "2026-12-24:" says so;
+the older lines are kept as history.
 
 - **Acoustic Wake Word Engine**: Offline keyword detection (`wakeywakey`, `hey_jarvis`, `alexa`, `hey_mycroft`), VAD energy gating, spoken greetings, and sleep triggers.
   *Real state: scaffolding.* The keyword templates in `speechcraft-dsp/src/keyword.rs` are
   synthetic envelopes computed from four numbers per word, not recorded or trained models, so they
   cannot recognise the spoken words. A real wake word (sherpa-onnx keyword spotter) is on the roadmap.
+  *2026-12-24: the working wake word is the sherpa-onnx keyword spotter in the Local Listener. The
+  template detector is still in the code as a LEGACY tool and still cannot recognise words.*
 - **Fleet Voice Command Bus**: Direct native routing to fleet-agent (`10996`) for entity execution (`fritz`, `codercraft`, `robotcraft`, `calibre`, `plexy`), with spoken feedback and audible timers.
   *Real state (corrected 2026-12-07): `VoiceBusManager::route_intent` is simulated; it sends
   nothing and makes up replies. The real bus client is the new listener below (`listen::post_intent`).*
+  *2026-12-24: fixed. `route_intent` posts to the router and returns its answer; when the router is
+  down the result says `unreachable`. Only timers are handled locally.*
 - **Prosody & Phoneme Sculptor**: Interactive sliders for Pitch Semitones, Speech Rate, Chest Warmth, Breathiness, and Acoustic Gravity.
   *Real state: the sliders shape the built-in tone synthesizer, which makes tones, not words. Real
   speech style comes from the Gemini delivery-style text instead.*
+  *2026-12-24: the sliders now build that Gemini style text and "Speak" uses it. There is no
+  phoneme control; the screen is called Prosody Sculptor.*
 - **Spoken Literature Mastering**: Paragraph timeline with non-destructive regeneration and EBU R128 (-16 LUFS) broadcast loudness mastering.
   *Real state: the timeline exists; the loudness meter is plain RMS with the LUFS offset (no
   K-weighting, no gating), so it is not EBU R128 yet.*
+  *2026-12-24: fixed. Loudness is measured per ITU-R BS.1770 (K-weighting, 400 ms blocks, absolute
+  and relative gate) and the export is normalised to -16 LUFS under a -1 dBFS sample peak. True
+  peak is not measured, so it is not a full EBU R128 chain.*
 - **7-Locale Multilingual Support**: English, German, French, Spanish, Japanese, Korean, and Chinese.
   *Real state: UI strings in 7 locales.*
 - **Voiceprints** (`speechcraft_verify_voiceprint`): *real state: hand-made 32-value acoustic
@@ -73,9 +108,14 @@ code on 2026-12-07.
 # Start the native GPU Desktop Studio
 .\start.ps1
 
-# Start the FastMCP stdio server (Port 14132)
+# Start the MCP stdio server
 # (correction 2026-12-07: stdio has no port; the HTTP voice service is --serve on 14132)
-.\start.ps1 -Headless
+# (correction 2026-12-24: the switch is -Mcp; start.ps1 has no -Headless. The server is
+#  hand-written Rust JSON-RPC, not FastMCP.)
+.\start.ps1 -Mcp
+
+# Open the app on one screen (dashboard, live, listener, cockpit, prosody, timeline, vault, llm, settings, help)
+cargo run -p speechcraft-app -- --screen timeline
 
 # Synthesize speech directly via CLI
 cargo run -p speechcraft-mcp -- --synthesize "Hello fleet"
@@ -84,10 +124,13 @@ cargo run -p speechcraft-mcp -- --synthesize "Hello fleet"
 cargo run -p speechcraft-mcp -- --list-devices
 ```
 
-## FastMCP Tools (Port 14132)
+## MCP tools (stdio, 24 tools)
+
+(This section was headed "FastMCP Tools (Port 14132)" until 2026-12-24. The server is hand-written
+Rust, and stdio has no port.)
 
 SpeechCraft exposes standard MCP 2026-07-28 JSON-RPC tools over stdio (stdio has no port; the
-heading's 14132 is the `--serve` HTTP port). `speechcraft_configure_wake`,
+old heading's 14132 is the `--serve` HTTP port). `speechcraft_configure_wake`,
 `speechcraft_verify_voiceprint`, `speechcraft_synthesize` and `speechcraft_export_wav` work on the
 scaffolding described above; `speechcraft_speak` is real speech.
 
@@ -103,6 +146,23 @@ scaffolding described above; `speechcraft_speak` is real speech.
 - `speechcraft_speak`: Speak a text with Gemini 3.8 Flash TTS, a voice and a delivery style.
 - `speechcraft_stop_speaking`: Stop what is being spoken.
 - `speechcraft_voices`: The 30 Gemini voices with gender and character.
+
+Added since that list was written (24 tools in total, same list as `mcpb/manifest.json`):
+
+- `speechcraft_transcribe`: Transcribe a WAV file offline with the local sherpa-onnx models.
+- `speechcraft_models`: Which local speech models are installed.
+- `speechcraft_list_output_devices`: Enumerate speakers and other outputs.
+- `speechcraft_probe_router`: Check whether the fleet voice bus answers.
+- `speechcraft_get_settings`: The saved settings.
+- `speechcraft_skill_read`: Read the bundled agent skill.
+- `speechcraft_llm_status`, `speechcraft_llm_list_models`, `speechcraft_llm_select`,
+  `speechcraft_llm_set_key`, `speechcraft_llm_evict`, `speechcraft_llm_test`: the shared craft LLM
+  configuration behind the chat dock.
+
+State on 2026-12-24: `speechcraft_export_wav` now uses the BS.1770 loudness code;
+`speechcraft_synthesize` and `speechcraft_configure_wake` are marked LEGACY (tones and synthetic
+templates); `speechcraft_verify_voiceprint` compares hand-made features and is not authentication;
+`speechcraft_route_intent` really posts to the router.
 
 ## Real speech: Gemini 3.8 Flash TTS (added 2026-12-03)
 
@@ -132,6 +192,13 @@ Key order: Credential Manager (`speechcraft`/`gemini`), then `GOOGLE_API_KEY`, t
 | `POST /api/v1/stop` | Stop speaking |
 
 ## Status - does today / next week / non-goals
+
+**Does today (2026-12-24):** everything marked Implemented in the feature matrix above. 5 crates
+(`speechcraft-core`, `-dsp`, `-local`, `-mcp`, `-app`). `cargo test --workspace`: 141 passed, 0
+failed, 13 ignored (the ignored ones need the local models, a key or an audio device). The app Live
+tab can start Gemini or Fish sessions; the Fish path in the app is untested against the real
+service. The voice bus, loudness and saved state are real now. The paragraphs below are the earlier
+status notes, kept as written.
 
 **Does today (2026-12-07):** Gemini 3.8 Flash TTS speak service and Gemini 4 Live session engine
 (`--serve`, 127.0.0.1:14132), Gemini Live studio tab in the app, 4 crates, about 11k lines of Rust,

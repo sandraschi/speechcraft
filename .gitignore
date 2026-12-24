@@ -5,6 +5,12 @@ dist/
 *.log
 .env
 
+# build and release output (craft fleet rule)
+*.exe
+*.zip
+*.mcpb
+*.pdb
+
 # editor and agent backup files
 *.bak-*
 *.bak_*
