@@ -19,6 +19,7 @@ pub mod listen;
 pub mod live;
 pub mod models;
 pub mod speak;
+pub mod storage;
 pub mod voice_bus;
 pub mod wake;
 
@@ -26,4 +27,5 @@ pub use dispatch::{Command, SpeechCraftEngine};
 pub use models::*;
 
 pub const CONTROL_PORT: u16 = 14132;
-pub const APP_VERSION: &str = "0.2.1";
+/// The workspace version (was a hand-typed "0.2.1" until 2026-12-24, one release behind).
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

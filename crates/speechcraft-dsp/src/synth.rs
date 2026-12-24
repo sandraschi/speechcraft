@@ -115,7 +115,7 @@ impl AcousticSynthesizer {
 
         // Base fundamental pitch (F0)
         let base_f0 = match voice_id {
-            "VP-MISTRESS" | "mistress_sovereign" => 220.0f32, // Sovereign feminine tenor
+            "high" | "VP-MISTRESS" | "mistress_sovereign" => 220.0f32, // higher base tone
             _ => 135.0f32,                                    // Fritz baritone neutral
         };
         // Pitch shift formula: F = F0 * 2^(semitones / 12)

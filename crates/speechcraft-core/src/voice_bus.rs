@@ -1,15 +1,24 @@
-//! SpeechCraft Fleet Voice Command Bus Integration.
+//! SpeechCraft Fleet Voice Command Bus client.
 //!
-//! Handles routing `SpeechIntent` payloads to fleet-agent (`10996`),
-//! tracking audible timers, and managing spoken voice responses.
+//! Sends a [`SpeechIntent`] to fleet-agent (`POST /api/voice/intent`, port 10996) and
+//! reports what the bus really answered. When the bus is not reachable the result says
+//! so; no reply is ever made up. Timers ("set timer 10 minutes") are kept locally.
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
 #![deny(clippy::unimplemented)]
 #![deny(clippy::todo)]
 
+use crate::listen::{post_intent, spoken_reply, BusIntent};
 use crate::models::{SpeechIntent, VoiceBusConfig};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+/// How long one bus request may take.
+pub const BUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// A timer without a spoken duration.
+const DEFAULT_TIMER_SECS: u64 = 300;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudibleTimer {
@@ -21,10 +30,17 @@ pub struct AudibleTimer {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VoiceBusRouteResult {
+    /// True only when the bus (or the local timer) really handled it.
     pub success: bool,
+    /// Who the transcript addressed, as parsed locally.
     pub receiver: String,
+    /// What to say back: the bus reply in speech-mcp phrasing, or the failure.
     pub reply_spoken_text: String,
     pub error_msg: Option<String>,
+    /// `bus` (fleet-agent answered), `local-timer`, or `unreachable`.
+    pub handled_by: String,
+    /// The bus reply as received; `Null` when it never answered.
+    pub raw_reply: Value,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +49,33 @@ pub struct VoiceBusManager {
     pub routed_intents: Vec<SpeechIntent>,
     pub active_timers: Vec<AudibleTimer>,
     pub last_reply: Option<String>,
+}
+
+/// Seconds for a spoken timer: "set timer 10m", "timer 90 seconds", "timer 1 hour".
+/// `None` when the command names no duration.
+#[must_use]
+pub fn parse_timer_seconds(cmd: &str) -> Option<u64> {
+    let lower = cmd.to_lowercase();
+    let mut digits = String::new();
+    let mut rest = "";
+    for (i, ch) in lower.char_indices() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if !digits.is_empty() {
+            rest = &lower[i..];
+            break;
+        }
+    }
+    let n: u64 = digits.parse().ok()?;
+    let unit = rest.trim_start();
+    let factor = if unit.starts_with('h') {
+        3600
+    } else if unit.starts_with('s') {
+        1
+    } else {
+        60
+    };
+    Some(n.saturating_mul(factor))
 }
 
 impl VoiceBusManager {
@@ -46,21 +89,25 @@ impl VoiceBusManager {
         }
     }
 
-    /// Dispatches a speech intent to the appropriate fleet receiver.
+    /// Sends a speech intent to the fleet voice bus and waits for its answer
+    /// (at most [`BUS_TIMEOUT`]). Timer commands are handled here.
     pub fn route_intent(&mut self, intent: SpeechIntent) -> VoiceBusRouteResult {
         let receiver = intent.receiver_entity.clone();
         let cmd = intent.action_command.clone();
 
-        // Check if intent is a timer command
         if cmd.starts_with("set timer") || cmd.starts_with("timer") {
-            let timer = AudibleTimer {
+            let secs = parse_timer_seconds(&cmd).unwrap_or(DEFAULT_TIMER_SECS);
+            self.active_timers.push(AudibleTimer {
                 timer_id: format!("T-{}", intent.timestamp_epoch),
                 label: cmd.clone(),
-                target_epoch_sec: intent.timestamp_epoch.saturating_add(1200), // default 20m
+                target_epoch_sec: intent.timestamp_epoch.saturating_add(secs),
                 is_triggered: false,
+            });
+            let reply = if secs % 60 == 0 {
+                format!("Timer set for {} minutes.", secs / 60)
+            } else {
+                format!("Timer set for {secs} seconds.")
             };
-            self.active_timers.push(timer);
-            let reply = format!("Timer set for {cmd}.");
             self.last_reply = Some(reply.clone());
             self.routed_intents.push(intent);
             return VoiceBusRouteResult {
@@ -68,27 +115,42 @@ impl VoiceBusManager {
                 receiver,
                 reply_spoken_text: reply,
                 error_msg: None,
+                handled_by: "local-timer".to_string(),
+                raw_reply: Value::Null,
             };
         }
 
-        // Standard fleet receiver response simulation
-        let reply = match receiver.as_str() {
-            "fritz" => format!("OK, Fritz executed: {cmd}"),
-            "codercraft" => format!("CoderCraft active buffer patched: {cmd}"),
-            "robotcraft" => format!("RobotCraft arm moving: {cmd}"),
-            "calibre" => format!("Calibre library searching: {cmd}"),
-            "plexy" => format!("Plex media player started: {cmd}"),
-            _ => format!("Routed to {receiver}: {cmd}"),
+        let body = BusIntent {
+            wake: "typed".to_string(),
+            transcript: intent.raw_transcript.clone(),
+            speaker: String::new(),
+            timestamp: chrono::Utc::now().to_rfc3339(),
+            source: "speechcraft".to_string(),
         };
-
+        let raw = post_intent(&self.config.router_url, &body, BUS_TIMEOUT);
+        let success = raw.get("success").and_then(Value::as_bool).unwrap_or(false);
+        let error_msg = raw.get("error").and_then(Value::as_str).map(str::to_owned);
+        let unreachable = error_msg
+            .as_deref()
+            .is_some_and(|e| e.starts_with("voice bus not reachable"));
+        let reply = if unreachable {
+            format!(
+                "The voice bus at {} is not reachable; nothing was sent.",
+                self.config.router_url
+            )
+        } else {
+            spoken_reply(&raw)
+        };
         self.last_reply = Some(reply.clone());
         self.routed_intents.push(intent);
 
         VoiceBusRouteResult {
-            success: true,
+            success,
             receiver,
             reply_spoken_text: reply,
-            error_msg: None,
+            error_msg,
+            handled_by: if unreachable { "unreachable" } else { "bus" }.to_string(),
+            raw_reply: if unreachable { Value::Null } else { raw },
         }
     }
 
@@ -109,40 +171,45 @@ impl VoiceBusManager {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_voice_bus_routing() {
-        let mut bus = VoiceBusManager::default();
-        let intent = SpeechIntent {
+    fn intent(receiver: &str, command: &str, transcript: &str) -> SpeechIntent {
+        SpeechIntent {
             intent_id: "INT-1".to_string(),
-            receiver_entity: "fritz".to_string(),
-            raw_transcript: "fritz gpu status".to_string(),
-            action_command: "gpu status".to_string(),
-            confidence: 0.98,
+            receiver_entity: receiver.to_string(),
+            raw_transcript: transcript.to_string(),
+            action_command: command.to_string(),
+            confidence: 1.0,
             timestamp_epoch: 1000,
-        };
-
-        let res = bus.route_intent(intent);
-        assert!(res.success);
-        assert!(res.reply_spoken_text.contains("Fritz executed: gpu status"));
-        assert_eq!(bus.routed_intents.len(), 1);
+        }
     }
 
     #[test]
-    fn test_timer_announcement() {
+    fn an_unreachable_bus_is_reported_and_no_reply_is_invented() {
         let mut bus = VoiceBusManager::default();
-        let intent = SpeechIntent {
-            intent_id: "INT-T".to_string(),
-            receiver_entity: "fritz".to_string(),
-            raw_transcript: "set timer 10m".to_string(),
-            action_command: "set timer 10m".to_string(),
-            confidence: 0.95,
-            timestamp_epoch: 1000,
-        };
+        // Port 9 (discard) on loopback: nothing listens there.
+        bus.config.router_url = "http://127.0.0.1:9/api/voice/intent".to_string();
+        let res = bus.route_intent(intent("fritz", "gpu status", "fritz gpu status"));
+        assert!(!res.success);
+        assert_eq!(res.handled_by, "unreachable");
+        assert!(res.error_msg.is_some());
+        assert!(res.reply_spoken_text.contains("not reachable"));
+        assert!(!res.reply_spoken_text.contains("executed"));
+    }
 
-        let _ = bus.route_intent(intent);
+    #[test]
+    fn timers_use_the_spoken_duration() {
+        assert_eq!(parse_timer_seconds("set timer 10m"), Some(600));
+        assert_eq!(parse_timer_seconds("timer 90 seconds"), Some(90));
+        assert_eq!(parse_timer_seconds("set timer for 2 hours"), Some(7200));
+        assert_eq!(parse_timer_seconds("set timer 5"), Some(300));
+        assert_eq!(parse_timer_seconds("set timer"), None);
+
+        let mut bus = VoiceBusManager::default();
+        let res = bus.route_intent(intent("fritz", "set timer 10m", "set timer 10m"));
+        assert!(res.success);
+        assert_eq!(res.handled_by, "local-timer");
         assert_eq!(bus.active_timers.len(), 1);
-
-        let expired = bus.check_timers(3000);
+        assert!(bus.check_timers(1599).is_empty());
+        let expired = bus.check_timers(1600);
         assert_eq!(expired.len(), 1);
         assert!(expired[0].contains("Timer done: set timer 10m"));
     }

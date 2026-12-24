@@ -153,8 +153,9 @@ pub struct VoiceprintProfile {
 }
 
 /// Persisted studio settings (audio, wake, bus, providers, UI).
-/// Stored as JSON in `speechcraft-settings.json` next to the working dir.
+/// Stored as JSON in `%LOCALAPPDATA%\speechcraft\settings.json` (see `storage`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SpeechCraftSettings {
     pub input_device_name: Option<String>,
     pub output_device_name: Option<String>,

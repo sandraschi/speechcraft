@@ -46,14 +46,26 @@ fn test_speechcraft_wake_word_and_routing() {
     assert_eq!(wake_res["event"], "wake");
 
     // 3. Route speech intent through voice bus
+    // No bus is assumed in a unit test run: an unreachable one must be reported,
+    // with no invented reply, and the receiver still named from the alias table.
+    engine.voice_bus.config.router_url = "http://127.0.0.1:9/api/voice/intent".to_string();
     let route_res = engine.dispatch(
         Command::RouteVoiceBus {
             transcript: "robotcraft patrol perimeter".to_string(),
         },
         &store,
     );
-    assert_eq!(route_res["success"], true);
+    assert_eq!(route_res["success"], false);
+    assert_eq!(route_res["handled_by"], "unreachable");
     assert_eq!(route_res["receiver"], "robotcraft");
+    let timer_res = engine.dispatch(
+        Command::RouteVoiceBus {
+            transcript: "set timer 3 minutes".to_string(),
+        },
+        &store,
+    );
+    assert_eq!(timer_res["success"], true);
+    assert_eq!(timer_res["handled_by"], "local-timer");
 
     // 4. Trigger Sleep
     let sleep_res = engine.dispatch(Command::TriggerSleep, &store);
@@ -66,7 +78,8 @@ fn test_speechcraft_spoken_timeline_and_voiceprints() {
     let mut engine = SpeechCraftEngine::new();
 
     let list_tl = engine.dispatch(Command::ListTimelineItems, &store);
-    assert!(!list_tl["timeline"].as_array().unwrap().is_empty());
+    // A new engine holds nothing the user did not create.
+    assert!(list_tl["timeline"].as_array().unwrap().is_empty());
 
     let add_res = engine.dispatch(
         Command::AddTimelineItem {
@@ -78,7 +91,14 @@ fn test_speechcraft_spoken_timeline_and_voiceprints() {
     assert_eq!(add_res["success"], true);
 
     let vp_res = engine.dispatch(Command::ListVoiceprints, &store);
-    assert!(vp_res["voiceprints"].as_array().unwrap().len() >= 2);
+    assert!(vp_res["voiceprints"].as_array().unwrap().is_empty());
+    assert_eq!(
+        engine.dispatch(Command::ListTimelineItems, &store)["timeline"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 
     // 2. Synthesize voice with prosody
     let synth_res = engine.dispatch(
@@ -105,15 +125,13 @@ fn test_speechcraft_spoken_timeline_and_voiceprints() {
     assert_eq!(wav_res["success"], true);
     assert!(wav_res["byte_count"].as_u64().unwrap() > 44);
 
-    // 4. Voiceprint Biometric Verification
-    let samples = vec![0.1f32; 16_000];
+    // 4. Voiceprint comparison: an unknown profile is an error, not a match.
     let verify_res = engine.dispatch(
         Command::VerifyVoiceprint {
-            profile_id: "VP-MISTRESS".to_string(),
-            samples,
+            profile_id: "nobody".to_string(),
+            samples: vec![0.1f32; 16_000],
         },
         &store,
     );
-    assert_eq!(verify_res["success"], true);
-    assert!(verify_res["similarity"].as_f64().unwrap() > 0.0);
+    assert_eq!(verify_res["success"], false);
 }

@@ -70,6 +70,18 @@ pub enum Command {
         text: String,
         speaker_id: String,
     },
+    /// Removes the paragraph at this position (0-based).
+    RemoveTimelineItem {
+        index: usize,
+    },
+    /// Moves the paragraph at `index` one place up (`up`) or down.
+    MoveTimelineItem {
+        index: usize,
+        up: bool,
+    },
+    RemoveVoiceprint {
+        profile_id: String,
+    },
     ListVoiceprints,
     ListOutputDevices,
     GetSettings,
@@ -90,6 +102,21 @@ pub struct SpeechCraftEngine {
     pub settings: SpeechCraftSettings,
     pub stt_provider: SttProvider,
     pub tts_provider: TtsProvider,
+    /// When set, timeline and voiceprint changes are written to the data folder.
+    pub persist: bool,
+}
+
+fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Reading time of a text at a narrator's pace (about 150 words a minute).
+#[must_use]
+pub fn estimate_duration_ms(text: &str) -> u64 {
+    (text.split_whitespace().count() as u64 * 400).max(400)
 }
 
 impl Default for SpeechCraftEngine {
@@ -107,55 +134,56 @@ impl SpeechCraftEngine {
         let synth = speechcraft_dsp::AcousticSynthesizer::new();
         let enclave = speechcraft_dsp::VoiceprintEnclave::default();
 
-        let default_timeline = vec![SpokenTimelineItem {
-            id: "ITEM-001".to_string(),
-            paragraph_idx: 0,
-            raw_text: "Welcome to SpeechCraft, the sovereign acoustic engine of the fleet."
-                .to_string(),
-            phonetic_override: None,
-            speaker_voice_id: "fritz_sovereign".to_string(),
-            prosody: VocalProsody::default(),
-            target_lufs: -16.0,
-            audio_duration_ms: 3200,
-            is_rendered: true,
-        }];
-
-        let default_voiceprints = vec![
-            VoiceprintProfile {
-                profile_id: "VP-MISTRESS".to_string(),
-                name: "Mistress Sovereign".to_string(),
-                gender: "Female".to_string(),
-                accent: "RP / Oxford British".to_string(),
-                sample_count: 42,
-                similarity_confidence: 0.99,
-                embedding: speechcraft_dsp::VoiceprintEnclave::generate_archetype_embedding(
-                    0.25, 0.8,
-                ),
-            },
-            VoiceprintProfile {
-                profile_id: "VP-FRITZ".to_string(),
-                name: "Fritz Fleet Core".to_string(),
-                gender: "Male".to_string(),
-                accent: "Mid-Atlantic Neutral".to_string(),
-                sample_count: 128,
-                similarity_confidence: 0.98,
-                embedding: speechcraft_dsp::VoiceprintEnclave::generate_archetype_embedding(
-                    0.75, 0.3,
-                ),
-            },
-        ];
-
+        // No seeded paragraphs and no seeded voiceprints: until 2026-12-24 two made-up
+        // profiles ("42 samples, 99% confidence") and a "rendered" paragraph were shown
+        // as if a user had created them.
         Self {
             wake_coordinator: wake,
             voice_bus: bus,
             capture_manager: capture,
             synth,
             voiceprint_enclave: enclave,
-            timeline: default_timeline,
-            voiceprints: default_voiceprints,
+            timeline: Vec::new(),
+            voiceprints: Vec::new(),
             settings: SpeechCraftSettings::default(),
-            stt_provider: SttProvider::WhisperLocal,
-            tts_provider: TtsProvider::KokoroLocal,
+            stt_provider: SttProvider::SherpaOnnx,
+            tts_provider: TtsProvider::GeminiFlash,
+            persist: false,
+        }
+    }
+
+    /// The engine with what the user saved: settings, timeline and voiceprints from
+    /// the data folder. Later timeline and voiceprint changes are written back.
+    #[must_use]
+    pub fn load() -> Self {
+        let mut engine = Self::new();
+        if let Some(saved) = crate::storage::load_settings() {
+            engine.apply_settings(saved);
+        }
+        engine.timeline = crate::storage::load_timeline();
+        engine.voiceprints = crate::storage::load_voiceprints();
+        engine.persist = true;
+        engine
+    }
+
+    /// Writes the timeline to the data folder when this engine persists. The error, if any.
+    pub fn save_timeline(&self) -> Option<String> {
+        if !self.persist {
+            return None;
+        }
+        crate::storage::save_timeline(&self.timeline).err()
+    }
+
+    fn save_voiceprints(&self) -> Option<String> {
+        if !self.persist {
+            return None;
+        }
+        crate::storage::save_voiceprints(&self.voiceprints).err()
+    }
+
+    fn renumber_timeline(&mut self) {
+        for (i, item) in self.timeline.iter_mut().enumerate() {
+            item.paragraph_idx = i;
         }
     }
 
@@ -239,15 +267,21 @@ impl SpeechCraftEngine {
                 })
             }
             Command::RouteVoiceBus { transcript } => {
-                let current_epoch = 1793775000;
+                if transcript.trim().is_empty() {
+                    return json!({ "success": false, "error": "transcript is empty" });
+                }
                 let intent = self
                     .wake_coordinator
-                    .extract_intent(&transcript, current_epoch);
+                    .extract_intent(&transcript, now_epoch_secs());
                 let route_res = self.voice_bus.route_intent(intent);
                 json!({
                     "success": route_res.success,
                     "receiver": route_res.receiver,
-                    "spoken_reply": route_res.reply_spoken_text
+                    "spoken_reply": route_res.reply_spoken_text,
+                    "handled_by": route_res.handled_by,
+                    "router_url": self.voice_bus.config.router_url,
+                    "error": route_res.error_msg,
+                    "bus_reply": route_res.raw_reply
                 })
             }
             Command::CheckTimers { current_epoch_sec } => {
@@ -267,7 +301,7 @@ impl SpeechCraftEngine {
                 })
             }
             Command::EvaluateAudioChunk { samples } => {
-                let current_epoch_ms = 1_793_775_000_000;
+                let current_epoch_ms = now_epoch_secs().saturating_mul(1000);
                 let trigger_event = self
                     .wake_coordinator
                     .ingest_samples(&samples, current_epoch_ms);
@@ -371,8 +405,9 @@ impl SpeechCraftEngine {
                         "success": true,
                         "profile_id": profile_id,
                         "similarity": match_res.similarity,
-                        "is_authenticated": match_res.is_authenticated,
-                        "threshold": match_res.threshold
+                        "is_match": match_res.is_authenticated,
+                        "threshold": match_res.threshold,
+                        "note": "Experimental acoustic similarity (32 energy and zero-crossing features), not a trained speaker model. Do not use it for authentication."
                     })
                 } else {
                     json!({
@@ -388,6 +423,19 @@ impl SpeechCraftEngine {
                 accent,
                 samples,
             } => {
+                if profile_id.trim().is_empty() {
+                    return json!({ "success": false, "error": "profile_id is empty" });
+                }
+                // Under half a second of 16 kHz audio says nothing about a voice.
+                if samples.len() < 8_000 {
+                    return json!({
+                        "success": false,
+                        "error": format!(
+                            "need at least 8000 samples (0.5 s at 16 kHz), got {}",
+                            samples.len()
+                        )
+                    });
+                }
                 let embedding = self.voiceprint_enclave.extract_embedding(&samples);
                 let prof = VoiceprintProfile {
                     profile_id: profile_id.clone(),
@@ -395,14 +443,28 @@ impl SpeechCraftEngine {
                     gender,
                     accent,
                     sample_count: samples.len(),
-                    similarity_confidence: 0.99,
+                    // Not a measured value; kept at 0 so nothing displays a made-up confidence.
+                    similarity_confidence: 0.0,
                     embedding,
                 };
+                self.voiceprints.retain(|p| p.profile_id != profile_id);
                 self.voiceprints.push(prof);
                 json!({
                     "success": true,
                     "enrolled_profile_id": profile_id,
-                    "total_voiceprints": self.voiceprints.len()
+                    "total_voiceprints": self.voiceprints.len(),
+                    "save_error": self.save_voiceprints()
+                })
+            }
+            Command::RemoveVoiceprint { profile_id } => {
+                let before = self.voiceprints.len();
+                self.voiceprints.retain(|p| p.profile_id != profile_id);
+                let removed = before != self.voiceprints.len();
+                json!({
+                    "success": removed,
+                    "error": if removed { Value::Null } else { json!(format!("Profile '{profile_id}' not enrolled")) },
+                    "total_voiceprints": self.voiceprints.len(),
+                    "save_error": if removed { json!(self.save_voiceprints()) } else { Value::Null }
                 })
             }
             Command::ListTimelineItems => {
@@ -412,23 +474,62 @@ impl SpeechCraftEngine {
                 })
             }
             Command::AddTimelineItem { text, speaker_id } => {
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    return json!({ "success": false, "error": "text is empty" });
+                }
                 let idx = self.timeline.len();
                 let item = SpokenTimelineItem {
-                    id: format!("ITEM-{:03}", idx + 1),
+                    id: format!("ITEM-{}-{idx}", now_epoch_secs()),
                     paragraph_idx: idx,
+                    audio_duration_ms: estimate_duration_ms(&text),
                     raw_text: text,
                     phonetic_override: None,
                     speaker_voice_id: speaker_id,
                     prosody: VocalProsody::default(),
                     target_lufs: -16.0,
-                    audio_duration_ms: 2500,
-                    is_rendered: true,
+                    // Nothing is rendered until the timeline is exported.
+                    is_rendered: false,
                 };
                 self.timeline.push(item.clone());
                 json!({
                     "success": true,
-                    "item": item
+                    "item": item,
+                    "duration_is_estimate": true,
+                    "save_error": self.save_timeline()
                 })
+            }
+            Command::RemoveTimelineItem { index } => {
+                if index >= self.timeline.len() {
+                    return json!({
+                        "success": false,
+                        "error": format!("no paragraph {index}; the timeline has {}", self.timeline.len())
+                    });
+                }
+                let removed = self.timeline.remove(index);
+                self.renumber_timeline();
+                json!({
+                    "success": true,
+                    "removed": removed,
+                    "remaining": self.timeline.len(),
+                    "save_error": self.save_timeline()
+                })
+            }
+            Command::MoveTimelineItem { index, up } => {
+                let len = self.timeline.len();
+                let target = if up {
+                    index.checked_sub(1)
+                } else {
+                    index.checked_add(1).filter(|t| *t < len)
+                };
+                match target {
+                    Some(t) if index < len => {
+                        self.timeline.swap(index, t);
+                        self.renumber_timeline();
+                        json!({ "success": true, "index": t, "save_error": self.save_timeline() })
+                    }
+                    _ => json!({ "success": false, "error": "cannot move past the end of the timeline" }),
+                }
             }
             Command::ListVoiceprints => {
                 json!({
@@ -451,8 +552,9 @@ impl SpeechCraftEngine {
                     "settings": self.settings,
                     "stt_provider": format!("{:?}", self.stt_provider),
                     "tts_provider": format!("{:?}", self.tts_provider),
-                    "stt_note": "Live transcription needs a sidecar (Whisper/FunASR/Sherpa). Mic currently drives VAD + level + wake-energy only.",
-                    "tts_note": "Built-in voice is a local parametric formant synth. Kokoro/Qwen3/Hume/ElevenLabs need network sidecars."
+                    "settings_path": crate::storage::settings_path(),
+                    "stt_note": "Speech to text is local and in process (sherpa-onnx: Parakeet TDT v3, SenseVoice, Cohere Transcribe); see speechcraft_transcribe and speechcraft_models. The stt_provider field is a legacy label; only sherpa-onnx and Gemini Live exist.",
+                    "tts_note": "Real speech is Gemini Flash TTS (speechcraft_speak). speechcraft_synthesize makes shaped tones, not words. The tts_provider field is a legacy label; Kokoro, Qwen3, Hume and ElevenLabs are not implemented."
                 })
             }
             Command::UpdateSettings { settings } => {
@@ -469,7 +571,8 @@ impl SpeechCraftEngine {
                     "router_url": self.voice_bus.config.router_url,
                     "reachable": reachable,
                     "detail": detail,
-                    "mode": if reachable { "live-router" } else { "local-fallback-simulated" }
+                    "mode": if reachable { "live-router" } else { "unreachable" },
+                    "note": "A TCP connect only. When the router is unreachable, speechcraft_route_intent fails; nothing is simulated."
                 })
             }
         }
@@ -556,6 +659,8 @@ mod tests {
         let wake_res = engine.dispatch(Command::TriggerWake, &store);
         assert_eq!(wake_res["event"], "wake");
 
+        // Nothing listens on the discard port: routing must fail, not invent a reply.
+        engine.voice_bus.config.router_url = "http://127.0.0.1:9/api/voice/intent".to_string();
         let route_res = engine.dispatch(
             Command::RouteVoiceBus {
                 transcript: "robotcraft rotate 90".to_string(),
@@ -563,8 +668,88 @@ mod tests {
             &store,
         );
         assert_eq!(route_res["receiver"], "robotcraft");
+        assert_eq!(route_res["success"], false);
+        assert_eq!(route_res["handled_by"], "unreachable");
 
         let sleep_res = engine.dispatch(Command::TriggerSleep, &store);
         assert_eq!(sleep_res["event"], "sleep");
+    }
+
+    #[test]
+    fn a_new_engine_holds_nothing_the_user_did_not_create() {
+        let engine = SpeechCraftEngine::new();
+        assert!(engine.timeline.is_empty());
+        assert!(engine.voiceprints.is_empty());
+        assert!(!engine.persist);
+    }
+
+    #[test]
+    fn timeline_add_move_remove() {
+        let store = DatabaseStore::open_in_memory().unwrap();
+        let mut engine = SpeechCraftEngine::new();
+        let add = |e: &mut SpeechCraftEngine, t: &str| {
+            e.dispatch(
+                Command::AddTimelineItem {
+                    text: t.to_string(),
+                    speaker_id: "Kore".to_string(),
+                },
+                &store,
+            )
+        };
+        assert_eq!(add(&mut engine, "   ")["success"], false);
+        let first = add(&mut engine, "one two three");
+        assert_eq!(first["item"]["is_rendered"], false);
+        assert_eq!(first["item"]["audio_duration_ms"], 1200);
+        add(&mut engine, "second");
+
+        let moved = engine.dispatch(Command::MoveTimelineItem { index: 1, up: true }, &store);
+        assert_eq!(moved["success"], true);
+        assert_eq!(engine.timeline[0].raw_text, "second");
+        assert_eq!(engine.timeline[0].paragraph_idx, 0);
+        let stuck = engine.dispatch(Command::MoveTimelineItem { index: 0, up: true }, &store);
+        assert_eq!(stuck["success"], false);
+
+        let gone = engine.dispatch(Command::RemoveTimelineItem { index: 0 }, &store);
+        assert_eq!(gone["remaining"], 1);
+        assert_eq!(engine.timeline[0].paragraph_idx, 0);
+        let none = engine.dispatch(Command::RemoveTimelineItem { index: 5 }, &store);
+        assert_eq!(none["success"], false);
+    }
+
+    #[test]
+    fn voiceprint_enrollment_needs_real_audio_and_replaces_by_id() {
+        let store = DatabaseStore::open_in_memory().unwrap();
+        let mut engine = SpeechCraftEngine::new();
+        let enroll = |e: &mut SpeechCraftEngine, n: usize| {
+            e.dispatch(
+                Command::EnrollVoiceprint {
+                    profile_id: "me".to_string(),
+                    name: "Me".to_string(),
+                    gender: String::new(),
+                    accent: String::new(),
+                    samples: (0..n).map(|i| (i as f32 * 0.05).sin() * 0.3).collect(),
+                },
+                &store,
+            )
+        };
+        assert_eq!(enroll(&mut engine, 3)["success"], false);
+        assert_eq!(enroll(&mut engine, 16_000)["success"], true);
+        assert_eq!(enroll(&mut engine, 16_000)["total_voiceprints"], 1);
+        let missing = engine.dispatch(
+            Command::VerifyVoiceprint {
+                profile_id: "nobody".to_string(),
+                samples: vec![0.1; 16_000],
+            },
+            &store,
+        );
+        assert_eq!(missing["success"], false);
+        let removed = engine.dispatch(
+            Command::RemoveVoiceprint {
+                profile_id: "me".to_string(),
+            },
+            &store,
+        );
+        assert_eq!(removed["success"], true);
+        assert!(engine.voiceprints.is_empty());
     }
 }

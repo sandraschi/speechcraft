@@ -10,6 +10,7 @@
 
 pub mod capture;
 pub mod keyword;
+pub mod loudness;
 pub mod player;
 pub mod stream_player;
 pub mod synth;
@@ -205,38 +206,95 @@ impl SpectrogramAnalyzer {
         }
     }
 
-    /// Computes approximate power spectral density across `num_bins`.
+    /// The magnitude spectrum of the newest 1024 samples (16 kHz): Hann window, FFT,
+    /// then `num_bins` log-spaced bands from 60 Hz to 8 kHz. Each band is the peak
+    /// magnitude in it, mapped from -70..-10 dBFS to 0..1.
+    ///
+    /// Until 2026-12-24 this returned the time-domain envelope (mean of |sample| per
+    /// chunk) under the name "spectrum"; a pure tone lit every bar.
     #[must_use]
     pub fn compute_spectrum(&self, samples: &[f32]) -> Vec<f32> {
         let mut bins = vec![0.0f32; self.num_bins];
         if samples.is_empty() {
             return bins;
         }
-
-        let chunk_size = (samples.len() / self.num_bins).max(1);
-        for (i, bin) in bins.iter_mut().enumerate() {
-            let start = i * chunk_size;
-            let end = (start + chunk_size).min(samples.len());
-            let mut sum_mag = 0.0f32;
-            let mut count = 0usize;
-
-            for j in start..end {
-                if let Some(&val) = samples.get(j) {
-                    sum_mag += val.abs();
-                    count = count.saturating_add(1);
-                }
-            }
-
-            let avg = if count > 0 {
-                sum_mag / count as f32
+        let tail = &samples[samples.len().saturating_sub(FFT_SIZE)..];
+        let mut re = vec![0.0f32; FFT_SIZE];
+        let mut im = vec![0.0f32; FFT_SIZE];
+        let n = tail.len();
+        for (i, &s) in tail.iter().enumerate() {
+            let hann = if n > 1 {
+                0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (n - 1) as f32).cos()
             } else {
-                0.0
+                1.0
             };
-            // Logarithmic dynamic range mapping
-            *bin = (avg * 5.0).clamp(0.0, 1.0);
+            re[i] = s * hann;
         }
+        fft_in_place(&mut re, &mut im);
 
+        let half = FFT_SIZE / 2;
+        let hz_per_bin = SAMPLE_RATE_16K as f32 / FFT_SIZE as f32;
+        let (lo, hi) = (60.0f32, SAMPLE_RATE_16K as f32 / 2.0);
+        let ratio = hi / lo;
+        // A full-scale sine through a Hann window peaks at N/4.
+        let full_scale = FFT_SIZE as f32 / 4.0;
+        for (b, bin) in bins.iter_mut().enumerate() {
+            let f0 = lo * ratio.powf(b as f32 / self.num_bins as f32);
+            let f1 = lo * ratio.powf((b + 1) as f32 / self.num_bins as f32);
+            let k0 = ((f0 / hz_per_bin) as usize).clamp(1, half - 1);
+            let k1 = ((f1 / hz_per_bin).ceil() as usize).clamp(k0 + 1, half);
+            let peak = (k0..k1)
+                .map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt())
+                .fold(0.0f32, f32::max);
+            let db = 20.0 * (peak / full_scale).max(1e-7).log10();
+            *bin = ((db + 70.0) / 60.0).clamp(0.0, 1.0);
+        }
         bins
+    }
+}
+
+/// Window of [`SpectrogramAnalyzer::compute_spectrum`]: 64 ms at 16 kHz.
+pub const FFT_SIZE: usize = 1024;
+
+/// Radix-2 FFT in place. `re.len()` must be a power of two and equal `im.len()`.
+fn fft_in_place(re: &mut [f32], im: &mut [f32]) {
+    let n = re.len();
+    if n < 2 || !n.is_power_of_two() || im.len() != n {
+        return;
+    }
+    let mut j = 0usize;
+    for i in 1..n {
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j |= bit;
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+    }
+    let mut len = 2;
+    while len <= n {
+        let angle = -2.0 * std::f32::consts::PI / len as f32;
+        let (w_re, w_im) = (angle.cos(), angle.sin());
+        for start in (0..n).step_by(len) {
+            let (mut cur_re, mut cur_im) = (1.0f32, 0.0f32);
+            for k in 0..len / 2 {
+                let (a, b) = (start + k, start + k + len / 2);
+                let t_re = re[b] * cur_re - im[b] * cur_im;
+                let t_im = re[b] * cur_im + im[b] * cur_re;
+                re[b] = re[a] - t_re;
+                im[b] = im[a] - t_im;
+                re[a] += t_re;
+                im[a] += t_im;
+                let next_re = cur_re * w_re - cur_im * w_im;
+                cur_im = cur_re * w_im + cur_im * w_re;
+                cur_re = next_re;
+            }
+        }
+        len <<= 1;
     }
 }
 
@@ -268,46 +326,23 @@ impl LufsMeter {
         Self { target_lufs }
     }
 
+    /// Loudness of 16 kHz mono audio; see [`Self::calculate_lufs_at`].
     #[must_use]
     pub fn calculate_lufs(&self, samples: &[f32]) -> LufsMetrics {
-        if samples.is_empty() {
-            return LufsMetrics {
-                momentary_lufs: -70.0,
-                short_term_lufs: -70.0,
-                integrated_lufs: -70.0,
-                peak_db: -70.0,
-            };
-        }
+        self.calculate_lufs_at(samples, SAMPLE_RATE_16K)
+    }
 
-        let mut peak = 0.0f32;
-        let mut sum_sq = 0.0f32;
-
-        for &s in samples {
-            let abs_val = s.abs();
-            if abs_val > peak {
-                peak = abs_val;
-            }
-            sum_sq += s * s;
-        }
-
-        let mean_sq = sum_sq / samples.len() as f32;
-        let lufs = if mean_sq > 1e-7 {
-            -0.691 + 10.0 * mean_sq.log10()
-        } else {
-            -70.0
-        };
-
-        let peak_db = if peak > 1e-7 {
-            20.0 * peak.log10()
-        } else {
-            -70.0
-        };
-
+    /// BS.1770 loudness of mono audio at `rate` Hz (K-weighted and gated, see
+    /// [`loudness`]). `short_term_lufs` is the ungated loudness of the last 3 s.
+    #[must_use]
+    pub fn calculate_lufs_at(&self, samples: &[f32], rate: u32) -> LufsMetrics {
+        let three_s = rate as usize * 3;
+        let recent = &samples[samples.len().saturating_sub(three_s)..];
         LufsMetrics {
-            momentary_lufs: lufs.clamp(-70.0, 0.0),
-            short_term_lufs: lufs.clamp(-70.0, 0.0),
-            integrated_lufs: lufs.clamp(-70.0, 0.0),
-            peak_db: peak_db.clamp(-70.0, 3.0),
+            momentary_lufs: loudness::momentary_lufs(samples, rate),
+            short_term_lufs: loudness::integrated_lufs(recent, rate),
+            integrated_lufs: loudness::integrated_lufs(samples, rate),
+            peak_db: loudness::sample_peak_db(samples).clamp(-70.0, 3.0),
         }
     }
 
@@ -351,11 +386,40 @@ mod tests {
     }
 
     #[test]
+    fn spectrum_of_a_tone_peaks_in_the_band_of_that_tone() {
+        let spec = SpectrogramAnalyzer::new(48);
+        let tone = |hz: f32| -> Vec<f32> {
+            (0..2048)
+                .map(|i| 0.5 * (2.0 * std::f32::consts::PI * hz * i as f32 / 16_000.0).sin())
+                .collect()
+        };
+        let loudest = |bins: &[f32]| {
+            bins.iter()
+                .enumerate()
+                .fold((0, 0.0f32), |m, (i, &v)| if v > m.1 { (i, v) } else { m })
+                .0
+        };
+        let low = spec.compute_spectrum(&tone(200.0));
+        let high = spec.compute_spectrum(&tone(3000.0));
+        // Band of f: 48 * ln(f/60) / ln(8000/60).
+        assert_eq!(loudest(&low), 11);
+        assert_eq!(loudest(&high), 38);
+        // A pure tone must not light the far end of the display.
+        assert!(low[40] < 0.2 && high[5] < 0.2, "{} {}", low[40], high[5]);
+        assert!(spec.compute_spectrum(&[0.0; 2048]).iter().all(|&v| v == 0.0));
+        assert_eq!(spec.compute_spectrum(&[]).len(), 48);
+    }
+
+    #[test]
     fn test_lufs_meter() {
         let meter = LufsMeter::default();
-        let samples = vec![0.1; 1600];
+        // 1 s of a -20 dBFS 1 kHz sine at 16 kHz: -23 LUFS.
+        let samples: Vec<f32> = (0..16_000)
+            .map(|i| 0.1 * (2.0 * std::f32::consts::PI * 997.0 * i as f32 / 16_000.0).sin())
+            .collect();
         let m = meter.calculate_lufs(&samples);
-        assert!(m.integrated_lufs < 0.0 && m.integrated_lufs > -70.0);
-        assert!(m.peak_db < 0.0);
+        assert!((m.integrated_lufs + 23.0).abs() < 0.2, "{}", m.integrated_lufs);
+        assert!((m.peak_db + 20.0).abs() < 0.1);
+        assert_eq!(meter.calculate_lufs(&[]).integrated_lufs, -70.0);
     }
 }
