@@ -10,6 +10,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import subprocess
@@ -24,6 +25,7 @@ DC_CLI = Path(r"C:\Program Files\DesignCraft\designcraft-cli.exe")
 W = 420.0  # A5 width in pt
 H = 595.0  # A5 height in pt
 M = 30.0  # Margin in pt
+FLOW_BOTTOM = 46.0  # Space under the chapter text, for the footer
 
 
 def clean_md(text: str) -> str:
@@ -67,7 +69,17 @@ def trim_clean(text: str, limit: int) -> str:
     if last_dot >= limit // 2:
         return cut[: last_dot + 1].strip()
     last_sp = cut.rfind(" ")
-    return (cut[:last_sp] if last_sp > 20 else cut).rstrip(" ,;-")
+    return (cut[:last_sp] if last_sp > 20 else cut).rstrip(" ,;-+&(")
+
+
+def fit_lines(text: str, limit: int) -> str:
+    """Keep whole lines up to limit characters, so no bullet is cut mid-word."""
+    kept: list[str] = []
+    for line in text.split("\n"):
+        if kept and len("\n".join([*kept, line])) > limit:
+            break
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
@@ -83,7 +95,7 @@ def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
             title = clean_md(s[2:])
             break
     in_code = False
-    for line in lines:
+    for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith("```"):
             in_code = not in_code
@@ -113,12 +125,19 @@ def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
         ):
             continue
         if len(cleaned) >= 25:
-            tagline = trim_clean(cleaned, 210)
+            # Whole sentences, as many as fit; one may run over several lines of the README.
+            rest = "\n".join(lines[i:]).split("\n\n", 1)[0]
+            sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z])", clean_md(rest))
+            tagline = trim_clean(sentences[0], 210)
+            for more in sentences[1:]:
+                if len(tagline) + 1 + len(more) > 210:
+                    break
+                tagline += " " + more
             break
     return title, tagline
 
 
-def collect_chapters(repo: Path, max_chapters: int = 16) -> list[dict]:
+def collect_chapters(repo: Path, only: list[Path] | None = None) -> list[dict]:
     docs_dir = repo / "docs"
     wb_dir = docs_dir / "workbenches"
     candidates: list[Path] = []
@@ -129,11 +148,13 @@ def collect_chapters(repo: Path, max_chapters: int = 16) -> list[dict]:
             if p.name.upper().startswith("ANALYSIS_") or p.name.upper().startswith("STORYTOLD_"):
                 continue
             candidates.append(p)
-    if not candidates and (repo / "HELP.md").exists():
-        candidates.append(repo / "HELP.md")
+    if (repo / "HELP.md").exists():
+        candidates.insert(0, repo / "HELP.md")
+    if only:
+        candidates = only
 
     chapters: list[dict] = []
-    for md_path in candidates[:max_chapters]:
+    for md_path in candidates:
         raw = md_path.read_text(encoding="utf-8", errors="ignore")
         title = md_path.stem.replace("_", " ").title()
         bullets: list[str] = []
@@ -151,16 +172,16 @@ def collect_chapters(repo: Path, max_chapters: int = 16) -> list[dict]:
             elif s.startswith("## "):
                 bullets.append(clean_md(s[3:]))
             elif s.startswith("- ") and len(bullets) < 10:
-                bullets.append(clean_md(s[2:])[:130])
+                bullets.append(trim_clean(clean_md(s[2:]), 130))
             elif not s.startswith("#") and len(paras) < 3:
                 c = clean_md(s)
                 if len(c) >= 20:
                     paras.append(c)
         chapters.append(
             {
-                "title": title[:60],
+                "title": trim_clean(title, 72),
                 "file": md_path.name,
-                "summary": " ".join(paras)[:460] or f"Documentation chapter from {md_path.name}.",
+                "summary": trim_clean(" ".join(paras), 460) or f"Documentation chapter from {md_path.name}.",
                 "bullets": bullets[:10],
                 "raw_md": raw,
             }
@@ -252,18 +273,179 @@ def add_image(steps: list, spread: int, rect: list[float], img_path: Path) -> No
     steps.append({"command": "place.drop", "params": {"spread": spread, "x": rect[0], "y": rect[1], "rect": rect}})
 
 
-def build_steps(
-    repo: Path,
-    title: str,
-    tagline: str,
-    version: str,
-    chapters: list[dict],
-    cover_img: Path | None,
-    shots: list[Path],
-) -> list[dict]:
-    has_gallery = len(shots) >= 2
-    total_pages = 2 + (1 if has_gallery else 0) + len(chapters) + 1  # Cover + TOC + [Gallery] + Chapters + Back
+def add_para_style(
+    steps: list, name: str, size: float, leading: float, fill: str, bold: bool = False, **para: object
+) -> None:
+    chars = {
+        "fontFamily": "Segoe UI",
+        "fontStyle": "Bold" if bold else "Regular",
+        "size": size,
+        "leading": {"kind": "points", "value": leading},
+        "fill": fill,
+    }
+    steps.append(
+        {
+            "command": "style.paragraph.create",
+            # No hyphenation: a hyphen added inside a command or tool name would be read as part of it.
+            "params": {"name": name, "chars": chars, "para": {"hyphenate": False, **para}},
+        }
+    )
 
+
+def print_md(raw: str) -> str:
+    """Chapter Markdown for print: no first H1 (the page band shows it), no images, addresses spelled out."""
+    out: list[str] = []
+    in_code = False
+    h1_seen = False
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+        elif not in_code:
+            if s.startswith("# ") and not h1_seen:
+                h1_seen = True
+                continue
+            if s.startswith("<") and s.endswith(">") and not s.startswith("<http"):
+                continue
+            line = re.sub(r"\[!\[[^\]]*\]\([^)]+\)\]\([^)]+\)", "", line)
+            line = re.sub(r"!\[[^\]]*\]\([^)]+\)", "", line)
+            line = re.sub(
+                r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
+                lambda m: m[1] if m[1] == m[2] else f"{m[1]} ({m[2]})",
+                line,
+            )
+        out.append(line)
+    return "\n".join(out).strip() + "\n"
+
+
+def table_widths(md: str) -> list[list[float]]:
+    """Column widths of every table, by how much text the columns hold, filling the text width."""
+    tables: list[list[float]] = []
+    lines = [ln.strip() for ln in re.sub(r"(?ms)^\s*```.*?^\s*```", "", md).splitlines()]
+    for i, line in enumerate(lines[1:], start=1):
+        if not (line.startswith("|") and re.fullmatch(r"[\s:|-]+", line) and lines[i - 1].startswith("|")):
+            continue
+        rows = [lines[i - 1]]
+        for row in lines[i + 1 :]:
+            if not row.startswith("|"):
+                break
+            rows.append(row)
+        cells = [[c.strip() for c in re.split(r"(?<!\\)\|", r.strip("|"))] for r in rows]
+        count = len(cells[0])
+        # The square root keeps a short column readable beside a very long one.
+        weights = [max(len(r[c]) if c < len(r) else 0 for r in cells) ** 0.5 + 2 for c in range(count)]
+        tables.append([(W - 2 * M - 1) * w / sum(weights) for w in weights])
+    return tables
+
+
+def place_chapter(steps: list, ch: dict, page: int) -> int:
+    """Put the chapter into a first frame on page (1-based), tables set; return that frame's step."""
+    top = 256.0 if ch["shot"] is not None else 74.0
+    # The frame first: file.place keeps to its own `rect` only on page 1.
+    rect = [M, top, W - M, H - FLOW_BOTTOM]
+    frame = len(steps)
+    steps.append(
+        {"command": "frame.create", "params": {"spread": page - 1, "rect": rect, "content": "text", "caret": True}}
+    )
+    md = print_md(ch["raw_md"])
+    data = base64.b64encode(md.encode("utf-8")).decode("ascii")
+    steps.append(
+        {"command": "file.place", "params": {"base64": data, "name": "chapter.md", "styleConflicts": "useExisting"}}
+    )
+    # Code comes in as thin Courier New, blocks at 10 pt: a sturdier face, and blocks as large as the text.
+    for old, new in (({"size": 10.0}, {"size": 8.4}), ({}, {"fontFamily": "Consolas"})):
+        steps.append(
+            {
+                "command": "find.change",
+                "params": {
+                    "find": "",
+                    "findFormat": {"chars": {"fontFamily": "Courier New", **old}},
+                    "attrs": new,
+                    "scope": "document",
+                },
+            }
+        )
+    for number, widths in enumerate(table_widths(md), start=1):
+        table = {"story": f"${frame}.story", "table": number}  # "$N.story" is the result of step N
+        for col, width in enumerate(widths):
+            steps.append({"command": "table.setColumnWidth", "params": {**table, "col": col, "width": width}})
+        steps.append({"command": "table.convertRowsToHeader", "params": {**table, "row": 0}})
+        steps.append({"command": "table.setCell", "params": {**table, "row": 0, "fill": "TintCyan"}})
+    return frame
+
+
+def flow_chapter(steps: list, frame: int, page: int) -> None:
+    """Thread the rest of the chapter from a new page (1-based) on, adding pages until it fits."""
+    steps.append({"command": "layout.pages.insert", "params": {"count": 1}})
+    rect = [M, 48, W - M, H - FLOW_BOTTOM]
+    steps.append(
+        {
+            "command": "text.thread",
+            "params": {"from": f"${frame}.id", "rect": rect, "spread": page - 1, "autoflow": True},
+        }
+    )
+
+
+def add_page_frame(steps: list, sp: int, label: str, footer: str) -> None:
+    """Footer, and on a continued chapter page the running header."""
+    if label:
+        add_text(steps, sp, [M, 22, W - M, 36], label, "FooterText")
+        add_rect(steps, sp, [M, 38, W - M, 39], "WarmAmber")
+    add_text(steps, sp, [M, 562, W - M, 580], f"{footer}  |  Page {sp + 1}", "FooterText")
+
+
+def add_band(steps: list, sp: int, text: str, style: str) -> None:
+    add_rect(steps, sp, [0, 0, W, 54], "Obsidian")
+    add_rect(steps, sp, [0, 54, W, 58], "WarmAmber")
+    add_text(steps, sp, [M, 17, W - M, 48], text, style)
+
+
+def run_dc(steps: list[dict], *extra: str) -> list:
+    """Run a DesignCraft script and return the result of every step."""
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+        json.dump(steps, tf)
+        script_path = Path(tf.name)
+    try:
+        res = subprocess.run(  # noqa: S603
+            [str(DC_CLI), "script", str(script_path), *extra],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    finally:
+        script_path.unlink(missing_ok=True)
+    if res.returncode != 0:
+        print("STDOUT:", res.stdout[-3000:])
+        print("STDERR:", res.stderr)
+        raise SystemExit(res.returncode)
+    return json.loads(res.stdout)["results"]
+
+
+def measure_chapters(chapters: list[dict]) -> list[int]:
+    """Pages each chapter takes, from laying each one out in a throwaway document."""
+    steps: list[dict] = []
+    at: list[int] = []
+    for ch in chapters:
+        steps.extend(base_steps("measure", 1))
+        frame = place_chapter(steps, ch, 1)
+        steps.append({"command": "story.get", "params": {"story": f"${frame}.story"}})
+        flow_chapter(steps, frame, 2)
+        at.append(len(steps) - 1)
+    results = run_dc(steps)
+    # at: the threading; two steps before it: the story while it had only its first page
+    return [2 + results[i]["pagesAdded"] if results[i - 2]["overset"] is not None else 1 for i in at]
+
+
+def check_layout(inspected: dict, expected_pages: int) -> None:
+    """Refuse a manual with cut-off text or with pages that are not where the contents say."""
+    problems = [f"text does not fit in story {s.get('id')}" for s in inspected["stories"] if s.get("overset")]
+    if inspected["pageCount"] != expected_pages:
+        problems.append(f"{inspected['pageCount']} pages, expected {expected_pages}")
+    if problems:
+        raise SystemExit("Manual not written: " + "; ".join(problems))
+
+
+def base_steps(doc_title: str, pages: int) -> list[dict]:
     steps: list[dict] = [
         {
             "command": "file.new",
@@ -272,10 +454,10 @@ def build_steps(
                 "units": "points",
                 "width": W,
                 "height": H,
-                "pages": total_pages,
+                "pages": pages,
                 "facingPages": False,
                 "margins": M,
-                "title": f"{title} v{version} Manual",
+                "title": doc_title,
             },
         },
         # WCAG AAA Hardware Manual Palette (strictly high-contrast light text on dark backgrounds)
@@ -304,6 +486,7 @@ def build_steps(
             "command": "style.paragraph.create",
             "params": {
                 "name": "CoverSub",
+                "para": {"hyphenate": False},
                 "chars": {
                     "fontFamily": "Segoe UI",
                     "size": 10.5,
@@ -341,6 +524,7 @@ def build_steps(
             "command": "style.paragraph.create",
             "params": {
                 "name": "CalloutText",
+                "para": {"hyphenate": False},
                 "chars": {
                     "fontFamily": "Segoe UI",
                     "size": 8.2,
@@ -362,6 +546,55 @@ def build_steps(
             },
         },
     ]
+    # The names DesignCraft gives imported Markdown, so the chapters take this look.
+    base = {"fontFamily": "Segoe UI", "size": 8.8, "leading": {"kind": "points", "value": 12.6}, "fill": "InkDark"}
+    steps.append(
+        {
+            "command": "style.paragraph.edit",
+            "params": {"name": "[Basic Paragraph]", "chars": base, "para": {"hyphenate": False}},
+        }
+    )
+    add_para_style(steps, "ChapterTitle", 13.0, 15.5, "[Paper]", bold=True)
+    add_para_style(steps, "Normal", 8.8, 12.6, "InkDark", spaceAfter=5)
+    add_para_style(steps, "Heading 1", 13.0, 17, "InkDark", bold=True, spaceBefore=10, spaceAfter=4, keepWithNext=2)
+    add_para_style(steps, "Heading 2", 11.5, 15, "InkDark", bold=True, spaceBefore=9, spaceAfter=4, keepWithNext=2)
+    add_para_style(steps, "Heading 3", 9.6, 13, "InkDark", bold=True, spaceBefore=6, spaceAfter=3, keepWithNext=2)
+    add_para_style(steps, "List Paragraph", 8.8, 12.6, "InkDark", spaceAfter=3)
+    add_para_style(steps, "TOC Level 1", 9.4, 14, "InkDark", bold=True, spaceBefore=4)
+    add_para_style(steps, "TOC Level 2", 8.6, 12.2, "InkDark", leftIndent=12)
+    for level in ("TOC Level 1", "TOC Level 2"):
+        steps.append(
+            {
+                "command": "type.tabs.add",
+                "params": {"style": level, "position": W - 2 * M, "align": "right", "leader": "."},
+            }
+        )
+    steps.append(
+        {
+            "command": "layout.marginsAndColumns",
+            "params": {"parent": "A", "margins": {"top": 48, "bottom": FLOW_BOTTOM, "inside": M, "outside": M}},
+        }
+    )
+    return steps
+
+
+def shot_caption(shot: Path) -> str:
+    return re.sub(r"^\d+\s+", "", shot.stem.replace("_", " ")).title()
+
+
+def build_steps(
+    repo: Path,
+    title: str,
+    tagline: str,
+    version: str,
+    chapters: list[dict],
+    page_counts: list[int],
+    cover_img: Path | None,
+    shots: list[Path],
+) -> tuple[list[dict], int]:
+    """The whole manual as DesignCraft steps, and the number of pages it must have."""
+    gallery = shots if len(shots) >= 2 else []
+    steps = base_steps(f"{title} v{version} Manual", 2 + (len(gallery) + 1) // 2)
 
     # Page 1: Cover
     add_rect(steps, 0, [0, 0, W, 200], "Obsidian")
@@ -392,74 +625,65 @@ def build_steps(
         "FooterText",
     )
 
-    # Page 2: Table of Contents
-    add_rect(steps, 1, [0, 0, W, 54], "Obsidian")
-    add_rect(steps, 1, [0, 54, W, 58], "WarmAmber")
-    add_text(steps, 1, [M, 16, W - M, 46], "CONTENTS & OVERVIEW", "PageHeader")
-    toc = ["1. Cover", "2. Contents & Overview"]
-    ch_start = 3
-    if has_gallery:
-        toc.append("3. Visual Tour (Screenshots)")
-        ch_start = 4
-    for i, ch in enumerate(chapters, start=ch_start):
-        toc.append(f"{i}. {ch['title']}")
-    toc.append(f"{ch_start + len(chapters)}. Back Cover & Quick Start")
-    add_text(steps, 1, [M, 74, W - M, 415], "\n".join(toc), "BodyText")
-    add_rect(steps, 1, [M, 430, W - M, 540], "SoftCream")
-    add_text(steps, 1, [M + 10, 440, W - M - 10, 532], f"ABOUT {title.upper()}\n{tagline}", "CalloutText")
-    add_text(steps, 1, [M, 560, W - M, 580], f"{title} v{version} Manual  |  Page 2", "FooterText")
+    # Page 2: contents, filled in at the end, when the chapters are on their pages
+    footer = f"{title} v{version} Manual"
+    add_band(steps, 1, "CONTENTS & OVERVIEW", "PageHeader")
+    add_rect(steps, 1, [M, 470, W - M, 548], "SoftCream")
+    add_text(steps, 1, [M + 10, 478, W - M - 10, 544], f"ABOUT {title.upper()}\n{tagline}", "CalloutText")
+    add_page_frame(steps, 1, "", footer)
 
-    # Optional Page 3: Screenshots Gallery
+    # Screenshots, two per page
     next_sp = 2
-    if has_gallery:
-        add_rect(steps, next_sp, [0, 0, W, 54], "Obsidian")
-        add_rect(steps, next_sp, [0, 54, W, 58], "WarmAmber")
-        add_text(steps, next_sp, [M, 16, W - M, 46], "VISUAL TOUR", "PageHeader")
-        boxes = [
-            ([M, 76, 202, 246], [M, 250, 202, 272]),
-            ([218, 76, W - M, 246], [218, 250, W - M, 272]),
-            ([M, 294, 202, 464], [M, 468, 202, 490]),
-            ([218, 294, W - M, 464], [218, 468, W - M, 490]),
-        ]
-        for shot, (irect, crect) in zip(shots, boxes, strict=False):
-            add_image(steps, next_sp, irect, shot)
-            add_text(steps, next_sp, crect, shot.stem.replace("_", " ").title(), "FooterText")
-        add_text(
-            steps, next_sp, [M, 560, W - M, 580], f"{title} v{version} Manual  |  Page {next_sp + 1}", "FooterText"
-        )
+    for i in range(0, len(gallery), 2):
+        add_band(steps, next_sp, "VISUAL TOUR", "ChapterTitle" if i == 0 else "PageHeader")
+        for shot, top in zip(gallery[i : i + 2], (72, 316), strict=False):
+            add_image(steps, next_sp, [M, top, W - M, top + 212], shot)
+            add_text(steps, next_sp, [M, top + 216, W - M, top + 230], shot_caption(shot), "FooterText")
+        add_page_frame(steps, next_sp, "", footer)
         next_sp += 1
 
-    # Chapter Pages (with inline subsection screenshot whenever a matching screenshot exists)
-    for ch in chapters:
-        add_rect(steps, next_sp, [0, 0, W, 54], "Obsidian")
-        add_rect(steps, next_sp, [0, 54, W, 58], "WarmAmber")
-        add_text(steps, next_sp, [M, 16, W - M, 46], ch["title"].upper(), "PageHeader")
+    # Chapters in full
+    for ch, pages in zip(chapters, page_counts, strict=True):
+        steps.append({"command": "layout.pages.insert", "params": {"count": 1}})
+        frame = place_chapter(steps, ch, next_sp + 1)
+        if pages > 1:
+            flow_chapter(steps, frame, next_sp + 2)
+        add_band(steps, next_sp, ch["title"].upper(), "ChapterTitle")
+        if ch["shot"] is not None:
+            add_image(steps, next_sp, [M, 66, W - M, 232], ch["shot"])
+            add_text(steps, next_sp, [M, 235, W - M, 249], f"UI View: {shot_caption(ch['shot'])}", "FooterText")
+        for n in range(pages):
+            add_page_frame(steps, next_sp + n, ch["title"] if n else "", footer)
+        next_sp += pages
 
-        shot = match_chapter_screenshot(ch["file"], ch["title"], shots)
-        if shot is not None:
-            add_image(steps, next_sp, [M, 66, W - M, 232], shot)
-            cap = f"UI View: {shot.stem.replace('_', ' ').title()}"
-            add_text(steps, next_sp, [M, 235, W - M, 249], cap, "FooterText")
-            add_text(steps, next_sp, [M, 253, W - M, 368], ch["summary"][:290], "BodyText")
-            add_rect(steps, next_sp, [M, 376, W - M, 544], "TintCyan")
-            b_txt = "KEY TOPICS & HIGHLIGHTS\n" + (
-                "\n".join(f"- {b}" for b in ch["bullets"][:6]) if ch["bullets"] else f"- Source: {ch['file']}"
-            )
-            add_text(steps, next_sp, [M + 10, 384, W - M - 10, 538], b_txt[:540], "CalloutText")
-        else:
-            add_text(steps, next_sp, [M, 72, W - M, 275], ch["summary"], "BodyText")
-            add_rect(steps, next_sp, [M, 290, W - M, 540], "TintCyan")
-            b_txt = "KEY TOPICS & HIGHLIGHTS\n" + (
-                "\n".join(f"- {b}" for b in ch["bullets"]) if ch["bullets"] else f"- Source: {ch['file']}"
-            )
-            add_text(steps, next_sp, [M + 10, 300, W - M - 10, 532], b_txt[:950], "CalloutText")
-
-        add_text(
-            steps, next_sp, [M, 560, W - M, 580], f"{title} v{version} Manual  |  Page {next_sp + 1}", "FooterText"
+    # Contents: chapters, and their sections as long as they fit on the page
+    sections = sum(len(re.findall(r"(?m)^## ", ch["raw_md"])) for ch in chapters)
+    entries = [{"style": "ChapterTitle", "level": 1}]
+    if sections + 2 * len(chapters) <= 26:
+        entries.append({"style": "Heading 2", "level": 2})
+    if len(chapters) > 16:
+        small = {"size": 7.8, "leading": {"kind": "points", "value": 10.8}}
+        steps.append(
+            {
+                "command": "style.paragraph.edit",
+                "params": {"name": "TOC Level 1", "chars": small, "para": {"spaceBefore": 0}},
+            }
         )
-        next_sp += 1
+    steps.append(
+        {
+            "command": "toc.generate",
+            "params": {
+                "entries": entries,
+                "title": "",
+                "createBookmarks": True,
+                "page": 2,
+                "rect": [M, 70, W - M, 462],
+            },
+        }
+    )
 
     # Back Cover
+    steps.append({"command": "layout.pages.insert", "params": {"count": 1}})
     add_rect(steps, next_sp, [0, 0, W, H], "Obsidian")
     add_rect(steps, next_sp, [0, 0, W, 8], "WarmAmber")
     add_rect(steps, next_sp, [0, H - 8, W, H], "WarmAmber")
@@ -475,7 +699,7 @@ def build_steps(
         "CoverSub",
     )
 
-    return steps
+    return steps, next_sp + 1
 
 
 def main() -> None:
@@ -485,6 +709,12 @@ def main() -> None:
     parser.add_argument("--version", default=None, help="Override version string")
     parser.add_argument("--cover", default=None, help="Optional cover image path")
     parser.add_argument("--out-dir", default=None, help="Output directory (default: <repo>/docs/booklet)")
+    parser.add_argument(
+        "--chapters",
+        nargs="+",
+        default=None,
+        help="Markdown files in reading order, relative to the repo (default: HELP.md, then docs/*.md)",
+    )
     parser.add_argument("--no-epub", action="store_true", help="Skip parallel EPUB 3 generation")
     parser.add_argument("--epub-only", action="store_true", help="Build only the parallel EPUB 3 manual")
     parser.add_argument(
@@ -522,7 +752,10 @@ def main() -> None:
     version = args.version or detect_version(repo)
     det_title, tagline = detect_title_and_tagline(repo)
     title = args.title or det_title
-    chapters = collect_chapters(repo)
+    only = [repo / c for c in args.chapters] if args.chapters else None
+    if missing := [str(p) for p in only or [] if not p.is_file()]:
+        raise SystemExit(f"No such chapter: {', '.join(missing)}")
+    chapters = collect_chapters(repo, only)
     cover_img, shots = find_images(repo, Path(args.cover) if args.cover else None)
     for ch in chapters:
         ch["shot"] = match_chapter_screenshot(ch["file"], ch["title"], shots)
@@ -536,23 +769,13 @@ def main() -> None:
     out_thumb = out_dir / "cover_preview.png"
 
     if not args.epub_only:
-        steps = build_steps(repo, title, tagline, version, chapters, cover_img, shots)
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-            json.dump(steps, tf, indent=2)
-            script_path = Path(tf.name)
-
-        try:
-            res = subprocess.run(  # noqa: S603
-                [str(DC_CLI), "script", str(script_path), "--save", str(out_dc), "--export", str(out_pdf)],
-                capture_output=True,
-                text=True,
-            )
-            if res.returncode != 0:
-                print("STDOUT:", res.stdout)
-                print("STDERR:", res.stderr)
-                raise SystemExit(res.returncode)
-        finally:
-            script_path.unlink(missing_ok=True)
+        page_counts = measure_chapters(chapters)
+        steps, total = build_steps(repo, title, tagline, version, chapters, page_counts, cover_img, shots)
+        steps.append({"command": "document.inspect", "params": {}})
+        # Checked first and only then written, so a bad layout never replaces a good manual.
+        check_layout(run_dc(steps)[-1], total)
+        run_dc(steps, "--save", str(out_dc), "--export", str(out_pdf))
+        print(f"{total} pages, chapters: {page_counts}")
 
         subprocess.run(  # noqa: S603
             [str(DC_CLI), "thumbnail", str(out_dc), str(out_thumb), "1200"],

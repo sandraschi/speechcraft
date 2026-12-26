@@ -33,6 +33,16 @@ Newest first. Started with 0.4.0; earlier builds were not logged here.
 - The generated PDF manual was an outline with a cut-off sentence and named the replaced 16-value
   voiceprint: not shipped. The EPUB is built from the onboarding page, the help and the known gaps.
 
+### Manual rebuilt on 2026-12-26
+
+- `docs/booklet/speechcraft-manual-v0.4.0.pdf` now exists and is complete: 17 pages A5 with the full
+  text of the onboarding page, the help and the known gaps. The generator was changed for it (it only
+  ever set outlines). The EPUB was rebuilt with two more screenshots, so it differs from the file
+  that was attached to the release on 2026-12-24.
+- Checked: all 369 sentences and table cells of the three sources are in the PDF, no text is cut off,
+  bookmarks and page numbers agree, every page was looked at. Not checked: a printed copy.
+- Command: `uv run python scripts/build_booklet.py --repo . --chapters docs/ONBOARDING.md HELP.md docs/gaps.md`
+
 ### Note for the next release
 
 - `release.ps1 -Publish` builds again before it uploads. To ship exactly the files that were tested,
