@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- The voice service (`speechcraft-mcp --serve`) crashed at the second request for `/health` on a computer without a sound device.
+
 ## 0.4.0 - 2026-12-24
 
 Everything in the five "2026-12-24" sections below, which were written while the work was going on

@@ -51,7 +51,7 @@ impl AudioCaptureManager {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            host: cpal::default_host(),
+            host: crate::output::sound_host(),
             active_stream: None,
             active_device_name: None,
             stream_failed: Arc::new(AtomicBool::new(false)),

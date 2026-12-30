@@ -36,11 +36,37 @@ pub fn pick_by_name(names: &[String], want: Option<&str>) -> Option<usize> {
     names.iter().position(|n| n == want)
 }
 
+/// The sound system. Use this instead of cpal's own `default_host`.
+///
+/// On Windows cpal keeps one device list for the whole program, made by the first thread that
+/// asks. Windows takes it away when that thread ends and no other one uses the sound system; on
+/// a computer without a sound device the next question then ends the program (BUG-148). So the
+/// first question comes from a thread that stays.
+pub fn sound_host() -> cpal::Host {
+    static KEEPER: std::sync::Once = std::sync::Once::new();
+    KEEPER.call_once(|| {
+        let (ready, wait) = std::sync::mpsc::channel();
+        let keeper = std::thread::Builder::new()
+            .name("sound-system".into())
+            .spawn(move || {
+                let _ = cpal::default_host().default_output_device();
+                let _ = ready.send(());
+                loop {
+                    std::thread::park();
+                }
+            });
+        if keeper.is_ok() {
+            let _ = wait.recv();
+        }
+    });
+    cpal::default_host()
+}
+
 /// The device to play on: the preferred one when it is present, else the default output.
 /// The flag is `true` when a preferred device was set but not found.
 #[must_use]
 pub fn output_device() -> Option<(cpal::Device, bool)> {
-    let host = cpal::default_host();
+    let host = sound_host();
     let want = preferred_output();
     if let Some(want) = want.as_deref() {
         if let Ok(devices) = host.output_devices() {

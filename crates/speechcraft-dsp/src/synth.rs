@@ -83,7 +83,7 @@ impl AcousticSynthesizer {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            host: cpal::default_host(),
+            host: crate::output::sound_host(),
             active_playback_stream: None,
             lufs_meter: LufsMeter::new(-16.0),
         }
