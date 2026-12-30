@@ -4,6 +4,7 @@
 
 ### Fixed
 - The voice service (`speechcraft-mcp --serve`) crashed at the second request for `/health` on a computer without a sound device.
+- With a saved zoom other than 100% the first frame was laid out for a window of up to 13333 points instead of the real one. The saved zoom is applied once the window has its size.
 
 ## 0.4.0 - 2026-12-24
 

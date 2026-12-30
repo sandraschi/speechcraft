@@ -104,6 +104,7 @@ impl SpeechCraftApp {
             router_reachable: None,
             router_detail: "Not checked yet - press Probe.".to_string(),
             ui_zoom: layout.ui_zoom,
+            zoom_pending: true,
             visualizer_zoom: 1.0,
             spec_analyzer,
             live_spectrum: live,

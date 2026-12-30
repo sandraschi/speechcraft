@@ -137,6 +137,9 @@ pub struct SpeechCraftApp {
 
     // Zoom & Scaling
     pub ui_zoom: f32,
+    /// The saved zoom is applied once the window has a size. Set earlier, egui scales its
+    /// 10000 point placeholder and the first frame is laid out far too big (BUG-149).
+    pub zoom_pending: bool,
     pub visualizer_zoom: f32,
 
     // Audio Visualization: live spectrum driven by mic when capturing,
@@ -283,6 +286,11 @@ impl eframe::App for SpeechCraftApp {
         }
         if open_prefs {
             self.current_screen = StudioScreen::Settings;
+        }
+
+        if self.zoom_pending {
+            self.zoom_pending = false;
+            ui.ctx().set_zoom_factor(self.ui_zoom);
         }
 
         // Ctrl + mouse wheel zooms the whole interface. With Ctrl held egui reports the
@@ -482,7 +490,6 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| {
             craft_biz_ui::theme::install_fonts(&cc.egui_ctx);
-            cc.egui_ctx.set_zoom_factor(app.ui_zoom);
             Ok(Box::new(app))
         }),
     )
