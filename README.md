@@ -1,5 +1,13 @@
 # SpeechCraft
 
+**Speech to text, wake word and spoken output for Windows.** Listening runs offline on your PC. Speaking works offline in English, or with Google's Gemini voices if you add a key.
+
+**[Download for Windows](https://github.com/sandraschi/speechcraft/releases/latest)** (free, open source, no account; the `setup.exe` needs no admin rights)
+
+![SpeechCraft dashboard: status cards on top, a quick speak box, and cards for live talk, the offline listener and narration export](docs/screenshots/01_main.png)
+
+*Dashboard, v0.4.0. Gemini voices and live talk need your own API key.*
+
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)
 ![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)
 ![MCP stdio](https://img.shields.io/badge/MCP-stdio-purple)
