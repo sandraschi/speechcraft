@@ -2,6 +2,7 @@
 //!
 //! Visual acoustic cockpit, wake word monitor, prosody sculptor,
 //! and narration export. The window opens no port; the voice service is `speechcraft-mcp --serve`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::expect_used)]
 #![deny(clippy::panic)]
@@ -404,6 +405,19 @@ impl eframe::App for SpeechCraftApp {
             self.ui_zoom,
         );
     }
+}
+
+/// A helper program that opens no console window of its own; the app would
+/// flash one at every start otherwise.
+fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
 }
 
 fn main() -> eframe::Result<()> {

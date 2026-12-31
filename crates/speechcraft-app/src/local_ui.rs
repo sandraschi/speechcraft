@@ -811,8 +811,6 @@ fn download_models_blocking(
     wanted: &[&str],
     mut on_progress: impl FnMut(&str),
 ) -> Result<(), String> {
-    use std::process::Command;
-
     std::fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
 
     let base = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
@@ -829,7 +827,7 @@ fn download_models_blocking(
         let dest = root.join(filename);
         let url = format!("{base}/{rel_url}");
         on_progress(&format!("Downloading {id}..."));
-        let status = Command::new(curl_bin)
+        let status = crate::quiet_command(curl_bin)
             .args(["-fSL", "--retry", "2", "-o"])
             .arg(&dest)
             .arg(&url)
@@ -845,7 +843,7 @@ fn download_models_blocking(
             let system_tar = std::env::var_os("SystemRoot")
                 .map(|r| std::path::PathBuf::from(r).join("System32").join("tar.exe"))
                 .filter(|p| p.is_file());
-            let tar_status = Command::new(system_tar.unwrap_or_else(|| "tar".into()))
+            let tar_status = crate::quiet_command(system_tar.unwrap_or_else(|| "tar".into()))
                 .args(["-xjf"])
                 .arg(&dest)
                 .arg("-C")

@@ -813,8 +813,6 @@ impl GeminiLivePanel {
 /// `powershell.exe` so no extra native dependencies are required.
 #[cfg(windows)]
 fn capture_primary_screen_jpeg() -> Result<Vec<u8>, String> {
-    use std::process::Command;
-
     let tmp = std::env::temp_dir().join(format!("speechcraft_frame_{}.jpg", std::process::id()));
     let out_path = tmp.to_string_lossy().replace('\'', "''");
     let script = format!(
@@ -831,7 +829,7 @@ fn capture_primary_screen_jpeg() -> Result<Vec<u8>, String> {
          $scaled.Save('{out_path}',[System.Drawing.Imaging.ImageFormat]::Jpeg); \
          $scaled.Dispose()"
     );
-    let status = Command::new("powershell.exe")
+    let status = crate::quiet_command("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
