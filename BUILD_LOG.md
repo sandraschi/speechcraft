@@ -3,6 +3,17 @@
 One entry per release build: what was built, what was checked on the exact files, what went wrong.
 Newest first. Started with 0.4.0; earlier builds were not logged here.
 
+## 0.4.2 - manual, 2026-12-31
+
+- 0.4.2 (`b9f6cfe`) is merged into local `master`. Its release files were built and tested by another
+  session and wait for the start test in Windows Sandbox; this entry is only about the manual.
+- `docs/booklet/speechcraft-manual-v0.4.2.pdf` (17 pages A5) and `.epub`, same sources and command as
+  for 0.4.1 below. The 0.4.1 manual was never published.
+- Checked: text against the three sources (differences are only page headers and printed link
+  addresses), bookmarks, every page looked at. Workspace tests on the merged source: 159 passed,
+  0 failed, 24 ignored.
+- The screenshots are from 0.4.0. Not checked: a printed copy.
+
 ## 0.4.1 - manual, 2026-12-31
 
 - The 0.4.1 release was published without a manual, although its notes say an EPUB is attached.
