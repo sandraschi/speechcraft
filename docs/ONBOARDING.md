@@ -4,7 +4,7 @@ First run on a new Windows machine, in order. Each step says how to check it wor
 
 ## 1. Install
 
-Download `speechcraft-0.4.0-setup.exe` from the
+Download `speechcraft-0.4.1-setup.exe` from the
 [latest release](https://github.com/sandraschi/speechcraft/releases/latest) and run it (unsigned:
 SmartScreen may ask, "More info", then "Run anyway"). Then start SpeechCraft from the Start Menu.
 The installer does not put `speechcraft-mcp` on the PATH; it is in

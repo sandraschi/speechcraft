@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# Vendored booklet/EPUB generator (auto-synced; edit canonical source, not this copy).
 r"""Owner's Manual Booklet (DesignCraft A5 PDF + Reflowable EPUB 3) Generator.
 
 Usage:
@@ -25,6 +24,7 @@ DC_CLI = Path(r"C:\Program Files\DesignCraft\designcraft-cli.exe")
 W = 420.0  # A5 width in pt
 H = 595.0  # A5 height in pt
 M = 30.0  # Margin in pt
+LIST_INDENT = 36.0  # Indent of imported list items
 FLOW_BOTTOM = 46.0  # Space under the chapter text, for the footer
 
 
@@ -137,21 +137,47 @@ def detect_title_and_tagline(repo: Path) -> tuple[str, str]:
     return title, tagline
 
 
+def _collect_guide_chapters(guide_dir: Path) -> list[Path]:
+    """Collect docs/guide/ chapters in the reading order linked from index.md."""
+    index_md = guide_dir / "index.md"
+    if not index_md.exists():
+        return []
+    raw = index_md.read_text(encoding="utf-8", errors="ignore")
+    ordered: list[Path] = [index_md]
+    seen: set[Path] = {index_md.resolve()}
+    for rel in re.findall(r"\[[^\]]+\]\(([^)#\s]+\.md)\)", raw):
+        if rel.startswith(("http://", "https://")):
+            continue
+        target = (guide_dir / rel).resolve()
+        if target.exists() and target not in seen:
+            try:
+                target.relative_to(guide_dir.resolve())
+            except ValueError:
+                continue
+            ordered.append(target)
+            seen.add(target)
+    return ordered
+
+
 def collect_chapters(repo: Path, only: list[Path] | None = None) -> list[dict]:
     docs_dir = repo / "docs"
+    guide_dir = docs_dir / "guide"
     wb_dir = docs_dir / "workbenches"
     candidates: list[Path] = []
-    if wb_dir.is_dir():
-        candidates.extend(sorted(wb_dir.glob("*.md")))
-    if docs_dir.is_dir():
-        for p in sorted(docs_dir.glob("*.md")):
-            if p.name.upper().startswith("ANALYSIS_") or p.name.upper().startswith("STORYTOLD_"):
-                continue
-            candidates.append(p)
-    if (repo / "HELP.md").exists():
-        candidates.insert(0, repo / "HELP.md")
     if only:
         candidates = only
+    elif (guide_dir / "index.md").exists():
+        candidates = _collect_guide_chapters(guide_dir)
+    else:
+        if wb_dir.is_dir():
+            candidates.extend(sorted(wb_dir.glob("*.md")))
+        if docs_dir.is_dir():
+            for p in sorted(docs_dir.glob("*.md")):
+                if p.name.upper().startswith("ANALYSIS_") or p.name.upper().startswith("STORYTOLD_"):
+                    continue
+                candidates.append(p)
+        if (repo / "HELP.md").exists():
+            candidates.insert(0, repo / "HELP.md")
 
     chapters: list[dict] = []
     for md_path in candidates:
@@ -193,7 +219,12 @@ def find_images(repo: Path, cover_override: Path | None) -> tuple[Path | None, l
     cover = cover_override if (cover_override and cover_override.exists()) else None
     assets_dir = repo / "docs" / "assets"
     shots: list[Path] = []
-    for folder in (repo / "docs" / "screenshots", repo / "docs" / "images", repo / "assets"):
+    for folder in (
+        repo / "docs" / "guide" / "images",
+        repo / "docs" / "screenshots",
+        repo / "docs" / "images",
+        repo / "assets",
+    ):
         if folder.is_dir():
             shots.extend(sorted([p for p in folder.iterdir() if p.suffix.lower() in {".png", ".jpg", ".jpeg"}]))
     if cover is None and assets_dir.is_dir():
@@ -314,6 +345,8 @@ def print_md(raw: str) -> str:
                 lambda m: m[1] if m[1] == m[2] else f"{m[1]} ({m[2]})",
                 line,
             )
+            if s.startswith("|"):
+                line = s  # An indented table would restart the numbering of the list it is in.
         out.append(line)
     return "\n".join(out).strip() + "\n"
 
@@ -334,7 +367,16 @@ def table_widths(md: str) -> list[list[float]]:
         count = len(cells[0])
         # The square root keeps a short column readable beside a very long one.
         weights = [max(len(r[c]) if c < len(r) else 0 for r in cells) ** 0.5 + 2 for c in range(count)]
-        tables.append([(W - 2 * M - 1) * w / sum(weights) for w in weights])
+        # A table after a list item is set at the item's indent.
+        before = next((ln for ln in reversed(lines[: i - 1]) if ln), "")
+        indent = LIST_INDENT if re.match(r"([-*+]|\d+[.)])\s", before) else 0
+        total = W - 2 * M - 1 - indent
+        # Room for the longest word first, so "Implemented" is not broken; the rest by weight.
+        longest = [max((len(x) for r in cells if c < len(r) for x in r[c].split()), default=0) for c in range(count)]
+        least = [min(5.2 * n + 9, 90.0) for n in longest]
+        scale = min(1.0, 0.8 * total / sum(least))
+        least = [x * scale for x in least]
+        tables.append([x + (total - sum(least)) * w / sum(weights) for x, w in zip(least, weights, strict=True)])
     return tables
 
 
@@ -445,7 +487,7 @@ def check_layout(inspected: dict, expected_pages: int) -> None:
         raise SystemExit("Manual not written: " + "; ".join(problems))
 
 
-def base_steps(doc_title: str, pages: int) -> list[dict]:
+def base_steps(doc_title: str, pages: int, soft: bool = False) -> list[dict]:
     steps: list[dict] = [
         {
             "command": "file.new",
@@ -461,8 +503,8 @@ def base_steps(doc_title: str, pages: int) -> list[dict]:
             },
         },
         # WCAG AAA Hardware Manual Palette (strictly high-contrast light text on dark backgrounds)
-        {"command": "swatch.create", "params": {"name": "Obsidian", "color": "#101622"}},
-        {"command": "swatch.create", "params": {"name": "WarmAmber", "color": "#F59E0B"}},
+        {"command": "swatch.create", "params": {"name": "Obsidian", "color": "#2F4A5F" if soft else "#101622"}},
+        {"command": "swatch.create", "params": {"name": "WarmAmber", "color": "#D98E7A" if soft else "#F59E0B"}},
         {"command": "swatch.create", "params": {"name": "CoverCream", "color": "#F1F5F9"}},
         {"command": "swatch.create", "params": {"name": "SoftCream", "color": "#F5F2EA"}},
         {"command": "swatch.create", "params": {"name": "TintCyan", "color": "#EBF5FB"}},
@@ -554,6 +596,9 @@ def base_steps(doc_title: str, pages: int) -> list[dict]:
             "params": {"name": "[Basic Paragraph]", "chars": base, "para": {"hyphenate": False}},
         }
     )
+    add_para_style(steps, "ArtTitle", 40, 46, "Obsidian", align="center")
+    add_para_style(steps, "ArtSub", 13, 19, "Obsidian", align="center")
+    add_para_style(steps, "ArtFoot", 8.5, 12, "[Paper]", align="center")
     add_para_style(steps, "ChapterTitle", 13.0, 15.5, "[Paper]", bold=True)
     add_para_style(steps, "Normal", 8.8, 12.6, "InkDark", spaceAfter=5)
     add_para_style(steps, "Heading 1", 13.0, 17, "InkDark", bold=True, spaceBefore=10, spaceAfter=4, keepWithNext=2)
@@ -579,7 +624,7 @@ def base_steps(doc_title: str, pages: int) -> list[dict]:
 
 
 def shot_caption(shot: Path) -> str:
-    return re.sub(r"^\d+\s+", "", shot.stem.replace("_", " ")).title()
+    return re.sub(r"^\d+\s+", "", shot.stem.replace("_", " ").replace("-", " ")).title()
 
 
 def build_steps(
@@ -591,39 +636,46 @@ def build_steps(
     page_counts: list[int],
     cover_img: Path | None,
     shots: list[Path],
+    cover_art: Path | None = None,
 ) -> tuple[list[dict], int]:
     """The whole manual as DesignCraft steps, and the number of pages it must have."""
     gallery = shots if len(shots) >= 2 else []
-    steps = base_steps(f"{title} v{version} Manual", 2 + (len(gallery) + 1) // 2)
+    steps = base_steps(f"{title} v{version} Manual", 2 + (len(gallery) + 1) // 2, soft=cover_art is not None)
 
-    # Page 1: Cover
-    add_rect(steps, 0, [0, 0, W, 200], "Obsidian")
-    add_rect(steps, 0, [0, 200, W, 206], "WarmAmber")
-    add_text(steps, 0, [M, 34, W - M, 106], f"{title.upper()} v{version}\nOWNER'S MANUAL", "CoverTitle")
-    add_text(steps, 0, [M, 114, W - M, 188], tagline, "CoverSub")
-    if cover_img is not None:
-        add_image(steps, 0, [M, 224, W - M, 488], cover_img)
+    # Page 1: Cover, either full-page art with the title set over it or the standard layout
+    if cover_art is not None:
+        add_image(steps, 0, [0, 0, W, H], cover_art)
+        add_text(steps, 0, [M, 52, W - M, 104], title, "ArtTitle")
+        add_text(steps, 0, [M, 108, W - M, 152], f"Owner's Manual\nVersion {version}", "ArtSub")
+        add_text(steps, 0, [M, 562, W - M, 580], f"github.com/sandraschi/{repo.name}", "ArtFoot")
     else:
-        add_rect(steps, 0, [M, 240, W - M, 460], "SoftCream")
+        add_rect(steps, 0, [0, 0, W, 200], "Obsidian")
+        add_rect(steps, 0, [0, 200, W, 206], "WarmAmber")
+        add_text(steps, 0, [M, 34, W - M, 106], f"{title.upper()} v{version}\nOWNER'S MANUAL", "CoverTitle")
+        add_text(steps, 0, [M, 114, W - M, 188], tagline, "CoverSub")
+        if cover_img is not None:
+            add_image(steps, 0, [M, 224, W - M, 488], cover_img)
+        else:
+            add_rect(steps, 0, [M, 240, W - M, 460], "SoftCream")
+            add_text(
+                steps,
+                0,
+                [M + 16, 265, W - M - 16, 440],
+                (
+                    f"{title} v{version}\n\n"
+                    f"{len(chapters)} Documentation Chapters\n"
+                    f"Auto-generated from {repo.name}/docs\n"
+                    "Laid out natively with Storytold DesignCraft."
+                ),
+                "BodyText",
+            )
         add_text(
             steps,
             0,
-            [M + 16, 265, W - M - 16, 440],
-            (
-                f"{title} v{version}\n\n"
-                f"{len(chapters)} Documentation Chapters\n"
-                f"Auto-generated from {repo.name}/docs\n"
-                "Laid out natively with Storytold DesignCraft."
-            ),
-            "BodyText",
+            [M, 512, W - M, 565],
+            f"github.com/sandraschi/{repo.name}  |  v{version}\nTypeset natively with Storytold DesignCraft",
+            "FooterText",
         )
-    add_text(
-        steps,
-        0,
-        [M, 512, W - M, 565],
-        f"github.com/sandraschi/{repo.name}  |  v{version}\nTypeset natively with Storytold DesignCraft",
-        "FooterText",
-    )
 
     # Page 2: contents, filled in at the end, when the chapters are on their pages
     footer = f"{title} v{version} Manual"
@@ -708,12 +760,20 @@ def main() -> None:
     parser.add_argument("--title", default=None, help="Override booklet title")
     parser.add_argument("--version", default=None, help="Override version string")
     parser.add_argument("--cover", default=None, help="Optional cover image path")
+    parser.add_argument(
+        "--cover-art",
+        default=None,
+        help="Full-page A5 cover drawing, SVG (default: <repo>/docs/booklet/cover.svg when it exists)",
+    )
     parser.add_argument("--out-dir", default=None, help="Output directory (default: <repo>/docs/booklet)")
     parser.add_argument(
         "--chapters",
         nargs="+",
         default=None,
-        help="Markdown files in reading order, relative to the repo (default: HELP.md, then docs/*.md)",
+        help=(
+            "Markdown files in reading order, relative to the repo "
+            "(default: docs/guide/index.md order when present, else HELP.md + docs/*.md)"
+        ),
     )
     parser.add_argument("--no-epub", action="store_true", help="Skip parallel EPUB 3 generation")
     parser.add_argument("--epub-only", action="store_true", help="Build only the parallel EPUB 3 manual")
@@ -757,6 +817,11 @@ def main() -> None:
         raise SystemExit(f"No such chapter: {', '.join(missing)}")
     chapters = collect_chapters(repo, only)
     cover_img, shots = find_images(repo, Path(args.cover) if args.cover else None)
+    cover_art = Path(args.cover_art).resolve() if args.cover_art else repo / "docs" / "booklet" / "cover.svg"
+    if args.cover_art and not cover_art.is_file():
+        raise SystemExit(f"No such cover drawing: {cover_art}")
+    if args.cover or not cover_art.is_file():
+        cover_art = None
     for ch in chapters:
         ch["shot"] = match_chapter_screenshot(ch["file"], ch["title"], shots)
 
@@ -770,17 +835,15 @@ def main() -> None:
 
     if not args.epub_only:
         page_counts = measure_chapters(chapters)
-        steps, total = build_steps(repo, title, tagline, version, chapters, page_counts, cover_img, shots)
+        steps, total = build_steps(repo, title, tagline, version, chapters, page_counts, cover_img, shots, cover_art)
         steps.append({"command": "document.inspect", "params": {}})
         # Checked first and only then written, so a bad layout never replaces a good manual.
         check_layout(run_dc(steps)[-1], total)
+        # The saved document's own preview is only 320 px high, too small for an e-book cover.
+        png = {"path": str(out_thumb), "pages": [1], "ppi": 206}
+        steps.append({"command": "file.exportPng", "params": png})
         run_dc(steps, "--save", str(out_dc), "--export", str(out_pdf))
         print(f"{total} pages, chapters: {page_counts}")
-
-        subprocess.run(  # noqa: S603
-            [str(DC_CLI), "thumbnail", str(out_dc), str(out_thumb), "1200"],
-            check=True,
-        )
 
     if not args.no_epub:
         epub_cover = out_thumb if out_thumb.exists() else cover_img

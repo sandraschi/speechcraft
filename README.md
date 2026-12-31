@@ -111,8 +111,8 @@ the older lines are kept as history.
   *Real state: the timeline exists; the loudness meter is plain RMS with the LUFS offset (no
   K-weighting, no gating), so it is not EBU R128 yet.*
   *2026-12-24: fixed. Loudness is measured per ITU-R BS.1770 (K-weighting, 400 ms blocks, absolute
-  and relative gate) and the export is normalised to -16 LUFS under a -1 dBFS sample peak. True
-  peak is not measured, so it is not a full EBU R128 chain.*
+  and relative gate) and the export is normalised to -16 LUFS with the true peak
+  (4x oversampled) under -1 dBTP. There is no look-ahead limiter, so it is not a full EBU R128 chain.*
 - **7-Locale Multilingual Support**: English, German, French, Spanish, Japanese, Korean, and Chinese.
   *Real state: UI strings in 7 locales.*
 - **Voiceprints** (`speechcraft_verify_voiceprint`): *real state: since 2026-12-24 a trained speaker
