@@ -1,4 +1,8 @@
-# SpeechCraft v0.4.1 (2026-12-31)
+# SpeechCraft v0.4.2 (2026-12-31)
+
+- Fixed: Copy and paste work with other programs, and web links open in the browser. Before, neither did. Languages such as Japanese and Chinese show up properly.
+
+## New in 0.4.1
 
 - The programs start on a Windows without the Visual C++ runtime. Before, they needed `VCRUNTIME140.dll` and did not start on a fresh Windows.
 - The voice service (`speechcraft-mcp --serve`) no longer crashes on a computer without a sound device.
@@ -52,7 +56,7 @@ without a cloud service or a key.
 
 ## Install
 
-Download the per-user `speechcraft-0.4.1-setup.exe` (no admin rights, adds a Start Menu entry and
+Download the per-user `speechcraft-0.4.2-setup.exe` (no admin rights, adds a Start Menu entry and
 an uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The exes are
 unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway". The portable zip holds
 the same exes and is there for the craft launcher. The owner's manual is attached as EPUB (phone,
