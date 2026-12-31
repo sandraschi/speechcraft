@@ -1,4 +1,11 @@
-# SpeechCraft v0.4.0 (2026-12-24)
+# SpeechCraft v0.4.1 (2026-12-31)
+
+- The programs start on a Windows without the Visual C++ runtime. Before, they needed `VCRUNTIME140.dll` and did not start on a fresh Windows.
+- The voice service (`speechcraft-mcp --serve`) no longer crashes on a computer without a sound device.
+- No black console window beside the app, and none flashes up while a model is downloaded.
+- A saved zoom is applied once the window has its size.
+
+# New in v0.4.0 (2026-12-24)
 
 The first release after 0.2.1 (0.3.0 was never published). Most of it happens on your own computer,
 without a cloud service or a key.
@@ -45,7 +52,7 @@ without a cloud service or a key.
 
 ## Install
 
-Download the per-user `speechcraft-0.4.0-setup.exe` (no admin rights, adds a Start Menu entry and
+Download the per-user `speechcraft-0.4.1-setup.exe` (no admin rights, adds a Start Menu entry and
 an uninstaller) or the plain `.exe` files below. `SHA256SUMS.txt` lists the checksums. The exes are
 unsigned: Windows SmartScreen may ask, choose "More info" then "Run anyway". The portable zip holds
 the same exes and is there for the craft launcher. The owner's manual is attached as EPUB (phone,

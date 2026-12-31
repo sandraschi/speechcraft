@@ -1287,8 +1287,9 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "databasecraft-store"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
+ "fs4",
  "jetdb",
  "native-tls",
  "postgres",
@@ -1798,6 +1799,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fs4"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
+dependencies = [
+ "rustix 1.1.6",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4392,7 +4403,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "clap",
@@ -4411,7 +4422,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4430,7 +4441,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-dsp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cpal",
  "serde",
@@ -4439,7 +4450,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-local"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sentencepiece-rs",
  "serde",
@@ -4450,7 +4461,7 @@ dependencies = [
 
 [[package]]
 name = "speechcraft-mcp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "clap",
  "craft-ai-core 0.1.0",

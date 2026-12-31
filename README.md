@@ -38,9 +38,9 @@ SpeechCraft delivers low-latency, zero-panic, pure-Rust voice capabilities to th
 ## Install
 
 **Download** ([latest release](https://github.com/sandraschi/speechcraft/releases/latest), Windows x64):
-`speechcraft-0.4.0-setup.exe` installs per user, without admin rights, with a Start Menu entry and
+`speechcraft-0.4.1-setup.exe` installs per user, without admin rights, with a Start Menu entry and
 an uninstaller. The plain `speechcraft.exe` (app) and `speechcraft-mcp.exe` (command line and MCP
-server) run without installing, and `speechcraft-v0.4.0.mcpb` is the Claude Desktop extension.
+server) run without installing, and `speechcraft-v0.4.1.mcpb` is the Claude Desktop extension.
 `SHA256SUMS.txt` lists the checksums. The exes are unsigned: if Windows SmartScreen asks, choose
 "More info", then "Run anyway". The app installs its speech models itself.
 
