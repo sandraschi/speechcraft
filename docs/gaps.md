@@ -1,7 +1,7 @@
 # Known gaps
 
 What SpeechCraft does not do, or does only partly, as of 2026-12-24 (version 0.4.0).
-Version 0.4.1 (2026-12-31) fixed four faults and closed none of the gaps below.
+Versions 0.4.1 and 0.4.2 fixed faults and closed none of the gaps below.
 This file is shown inside the app (Dashboard > Documents and help > Known gaps).
 The audit that produced it is `docs/audit/AUDIT_2026-12-24.md`.
 
