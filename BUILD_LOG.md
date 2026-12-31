@@ -3,6 +3,18 @@
 One entry per release build: what was built, what was checked on the exact files, what went wrong.
 Newest first. Started with 0.4.0; earlier builds were not logged here.
 
+## 0.4.1 - manual, 2026-12-31
+
+- The 0.4.1 release was published without a manual, although its notes say an EPUB is attached.
+  Built afterwards: `docs/booklet/speechcraft-manual-v0.4.1.pdf` (17 pages A5) and `.epub`.
+- Generator copy synced with the fleet version of 2026-12-30.
+- Corrected in the sources: the installer name in the onboarding page, and Help and README, which
+  still said that the true peak is not measured (it is, since 0.4.0).
+- Checked: every sentence and table cell of the three sources is in both files (differences are only
+  page headers and printed link addresses), bookmarks are on the right pages, every page looked at.
+- The screenshots are from 0.4.0. Not checked: a printed copy.
+- Command: `uv run python scripts/build_booklet.py --repo . --chapters docs/ONBOARDING.md HELP.md docs/gaps.md`
+
 ## 0.4.0 - 2026-12-24
 
 - Commit `6530727`, tag `v0.4.0`, built on the maintainer's PC with `scripts\release.ps1`.
