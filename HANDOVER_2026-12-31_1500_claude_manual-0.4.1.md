@@ -24,3 +24,12 @@
   (EPUB of 0.4.0, PDF of 0.2.1).
 - `Cargo.lock` had an uncommitted change before this work (databasecraft-store 0.9.0 to 0.9.1). Left.
 - The screenshots are from 0.4.0. No second review, no printed copy.
+
+## Read first: 0.4.2 is waiting (added the same afternoon)
+
+- Another Claude session built and tested 0.4.2 (`b9f6cfe`, copy in
+  `D:\Dev\backups\craft-release-2026-12-31\speechcraft`). It waits for the start test in Windows Sandbox.
+- Do not push this repo before 0.4.2 is published: its publish script stops when GitHub is ahead.
+- Do not upload the 0.4.1 manual. Rebuild it as 0.4.2 and attach that. A test merge of `b9f6cfe` with
+  `571ec24` has no conflicts.
+- 0.4.2 has the old Help text inside the app, and its README still names the 0.4.1 `.mcpb`.
