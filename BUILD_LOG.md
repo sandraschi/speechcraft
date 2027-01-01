@@ -3,6 +3,13 @@
 One entry per release build: what was built, what was checked on the exact files, what went wrong.
 Newest first. Started with 0.4.0; earlier builds were not logged here.
 
+## 0.4.2 - manual from the user guide, 2026-12-31
+
+- `docs/booklet/speechcraft-manual-v0.4.2.pdf` (26 pages A5) and `.epub`, built from `docs/guide/` with
+  `uv run python scripts/build_booklet.py --repo . --version 0.4.2`. Replaces the build described below.
+- Checked: every passage of the guide is in both files (one only runs over a page break), links,
+  bookmarks, every page looked at. Not checked: a printed copy.
+
 ## 0.4.2 - manual, 2026-12-31
 
 - 0.4.2 (`b9f6cfe`) is merged into local `master`. Its release files were built and tested by another
