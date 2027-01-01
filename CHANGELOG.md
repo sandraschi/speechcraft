@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (0.4.3)
+
+- Added: a user guide in `docs/guide/`, and **Help > User Guide...** to open it.
+- Fixed: the help said that the true peak of an export is not measured (it is) and that `speechcraft-mcp` has no `--mcp` option (it has). The LLM & AI screen named 22 tools instead of 24.
+
 ## 0.4.2 - 2026-12-31
 
 - Fixed: Copy and paste work with other programs, and web links open in the browser. Before, neither did. Languages such as Japanese and Chinese show up properly.

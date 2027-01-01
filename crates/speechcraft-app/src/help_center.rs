@@ -260,6 +260,10 @@ pub fn render_help_menu(
         help.open(Dialog::Shortcuts);
         ui.close();
     }
+    if ui.button("User Guide...").clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(user_guide_url()));
+        ui.close();
+    }
     ui.separator();
     for (label, tab) in [
         ("Getting Started...", HelpTab::GetStarted),
@@ -290,6 +294,29 @@ pub fn render_help_menu(
         help.open(Dialog::About);
         ui.close();
     }
+}
+
+/// The user guide: `docs/guide/index.md` beside the program or up to four folders above it
+/// (a source checkout), else the same page on GitHub.
+fn user_guide_url() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| local_user_guide(&exe))
+        .unwrap_or_else(|| {
+            "https://github.com/sandraschi/speechcraft/blob/master/docs/guide/index.md".to_string()
+        })
+}
+
+fn local_user_guide(exe: &std::path::Path) -> Option<String> {
+    exe.ancestors()
+        .skip(1)
+        .take(5)
+        .map(|dir| dir.join("docs").join("guide").join("index.md"))
+        .find(|p| p.is_file())
+        .map(|p| {
+            let path = p.to_string_lossy().replace('\\', "/").replace(' ', "%20");
+            format!("file:///{path}")
+        })
 }
 
 /// Show any open modal Craft Help dialog (Esc closes).
@@ -459,6 +486,17 @@ mod tests {
             "HELP.md lacks: {:?}",
             missing_help_sections()
         );
+    }
+
+    #[test]
+    fn the_user_guide_is_found_in_a_checkout_and_not_elsewhere() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let exe = root.join("target").join("release").join("speechcraft.exe");
+        let url = local_user_guide(&exe).unwrap_or_default();
+        assert!(url.starts_with("file:///") && url.ends_with("/docs/guide/index.md"));
+        assert!(!url.contains('\\'));
+        let installed = std::env::temp_dir().join("speechcraft-no-guide");
+        assert_eq!(local_user_guide(&installed.join("speechcraft.exe")), None);
     }
 
     #[test]

@@ -46,7 +46,7 @@ The Dashboard shows a **Get started** checklist (microphone, Gemini key, local m
 - `speechcraft-mcp listen` / `transcribe <wav>` / `models` drives the local `sherpa-onnx` engine.
 
 ### For agents (MCP) (`speechcraft-mcp`, no arguments)
-- Until 2026-12-24 this section was headed "MCP Server (`speechcraft-mcp --mcp`)". There is no `--mcp` flag; the stdio server starts when `speechcraft-mcp` is run with no arguments.
+- Until 2026-12-24 this section was headed "MCP Server (`speechcraft-mcp --mcp`)". The stdio server starts when `speechcraft-mcp` is run with no arguments; `--mcp` does the same.
 - Speaks MCP JSON-RPC over stdio with 24 tools: speech with Gemini or an offline voice (`speechcraft_speak` with `engine: gemini` or `local`, `speechcraft_stop_speaking`, `speechcraft_voices`, `speechcraft_clone_voice`), offline transcription (`speechcraft_transcribe`, `speechcraft_models`), status and devices, the voice bus (`speechcraft_route_intent`, `speechcraft_probe_router`), the timeline and its WAV export, settings, the bundled skill, and the shared LLM configuration. Tools that only read carry `readOnlyHint`. `speechcraft_synthesize` says in its description that it makes test tones, and `speechcraft_verify_voiceprint` that it is not authentication; `speechcraft_configure_wake` was removed on 2026-12-24.
 - Register with Claude Desktop, Cursor, or Antigravity via `scripts\install-craft.ps1 -RegisterClients`.
 

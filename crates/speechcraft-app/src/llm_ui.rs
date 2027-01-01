@@ -468,7 +468,7 @@ impl LlmSettingsPanel {
                     ui.strong(RichText::new("Agentic DE Coop (MCP)").color(skin.accent_a));
                     ui.label(
                         RichText::new(
-                            "Claude Desktop, Cursor, Antigravity, or any MCP client can drive SpeechCraft over stdio (22 tools + skill:// resources).",
+                            "Claude Desktop, Cursor, Antigravity, or any MCP client can drive SpeechCraft over stdio (24 tools + skill:// resources).",
                         )
                         .color(skin.text_secondary),
                     );
