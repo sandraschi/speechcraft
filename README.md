@@ -13,7 +13,7 @@
 ![MCP stdio](https://img.shields.io/badge/MCP-stdio-purple)
 ![ArtCraft harness](https://img.shields.io/badge/ArtCraft-harness-green)
 
-> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/speechcraft/releases/download/v0.4.0/speechcraft-manual-v0.4.0.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/speechcraft/releases/download/v0.2.1/speechcraft-manual-v0.2.1.pdf) of version 0.2.1 ([source files](docs/booklet/)).
+> **Owner's Manual (Read on iPhone / Tablet / Desktop)**: Download the [**EPUB 3 e-book**](https://github.com/sandraschi/speechcraft/releases/download/v0.4.2/speechcraft-manual-v0.4.2.epub) (Apple Books, Kindle, Kobo, Calibre) or the [**Print-Ready A5 PDF**](https://github.com/sandraschi/speechcraft/releases/download/v0.4.2/speechcraft-manual-v0.4.2.pdf) of version 0.4.2 ([source files](docs/booklet/)).
 
 SpeechCraft is the fleet's Rust voice craft: speaking, listening and live voice sessions on Windows.
 What works today (2026-12-24, version 0.4.0): spoken output with Gemini 3.8 Flash TTS (voice plus free-text delivery style) or with an offline English
